@@ -34,6 +34,12 @@ const errorMessage = ref('')
 // work authorization).
 const currentStatus = ref('')
 
+// True right after a save in which the server sent the status back to
+// "pending" because the passport/permit details were changed — the person
+// has to be told, or they'd be left wondering why they stopped getting
+// shifts (an unconfirmed document makes them unassignable).
+const needsReconfirmation = ref(false)
+
 // Local UI state for the yes/no question below — not sent to the
 // backend directly, just decides which fields show and what
 // work_authorization_type ends up being on save.
@@ -85,6 +91,9 @@ const statusLabel = computed(() => STATUS_LABELS[currentStatus.value] || 'Not ye
 
 async function handleSave() {
   errorMessage.value = ''
+  // A previous save's "Saved." would otherwise sit next to this save's
+  // error for the rest of its 2-second timer.
+  savedNote.value = false
   saving.value = true
   try {
     const { phone, ...workerFields } = form.value
@@ -104,12 +113,20 @@ async function handleSave() {
     // legal-name fields Worker actually owns, not asked for twice.
     const name = `${workerFields.first_name} ${workerFields.last_name}`.trim()
 
-    await Promise.all([
+    const [updatedWorker] = await Promise.all([
       updateWorker(auth.user.id, workerFields),
       updateMe({ phone, ...(name ? { name } : {}) }),
     ])
 
     auth.updateUser({ phone, ...(name ? { name } : {}) })
+
+    // The server decides the status — changing the type or expiry date
+    // withdraws an admin's earlier confirmation (Employee module,
+    // WorkerController::update). Show what it says now, not what was
+    // loaded before this save.
+    const previousStatus = currentStatus.value
+    currentStatus.value = updatedWorker?.work_authorization_status || previousStatus
+    needsReconfirmation.value = previousStatus !== 'pending' && currentStatus.value === 'pending'
 
     savedNote.value = true
     setTimeout(() => (savedNote.value = false), 2000)
@@ -220,6 +237,10 @@ async function handleSave() {
           passport/permit document before it's official.
         </p>
         <p class="current-status">Current status: <strong>{{ statusLabel }}</strong></p>
+        <p v-if="needsReconfirmation" class="reconfirm-note" role="status">
+          You changed your passport/permit details, so an admin needs to confirm them again. Until then
+          you can't be assigned to shifts.
+        </p>
 
         <label class="field">
           <span class="field-label">
@@ -365,6 +386,17 @@ async function handleSave() {
   color: var(--color-slate);
   margin: -0.4rem 0 0;
   line-height: 1.5;
+}
+
+.reconfirm-note {
+  margin: 0;
+  font-size: 0.8rem;
+  line-height: 1.5;
+  color: var(--color-amber-dark);
+  background: rgba(224, 151, 58, 0.14);
+  border: 1px solid rgba(224, 151, 58, 0.4);
+  border-radius: 8px;
+  padding: 0.6rem 0.75rem;
 }
 
 .current-status {

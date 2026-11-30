@@ -11,7 +11,10 @@ import CreateWorkerView from '@/views/CreateWorkerView.vue'
 import InviteWorkerView from '@/views/InviteWorkerView.vue'
 import WorkerDetailView from '@/views/WorkerDetailView.vue'
 import CustomFieldsView from '@/views/CustomFieldsView.vue'
+import EventSettingsView from '@/views/EventSettingsView.vue'
 import ShiftsView from '@/views/ShiftsView.vue'
+import EventsView from '@/views/EventsView.vue'
+import EventDetailView from '@/views/EventDetailView.vue'
 import ChatView from '@/views/ChatView.vue'
 
 const router = createRouter({
@@ -76,9 +79,24 @@ const router = createRouter({
       component: CustomFieldsView,
     },
     {
+      path: '/event-settings',
+      name: 'event-settings',
+      component: EventSettingsView,
+    },
+    {
       path: '/shifts',
       name: 'shifts',
       component: ShiftsView,
+    },
+    {
+      path: '/events',
+      name: 'events',
+      component: EventsView,
+    },
+    {
+      path: '/events/:id',
+      name: 'event',
+      component: EventDetailView,
     },
     {
       path: '/chat',

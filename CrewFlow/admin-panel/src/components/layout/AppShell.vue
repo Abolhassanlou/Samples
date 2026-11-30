@@ -7,7 +7,8 @@ const router = useRouter()
 
 const navItems = [
   { to: '/', label: 'Dashboard', icon: 'dashboard' },
-  { to: '/shifts', label: 'Shifts', icon: 'shifts' },
+  { to: '/events', label: 'Event list', icon: 'events' },
+  { to: '/event-settings', label: 'Event settings', icon: 'eventSettings' },
   { to: '/workers', label: 'Workers', icon: 'workers' },
   { to: '/chat', label: 'Chat', icon: 'chat' },
   { to: '/users', label: 'Users', icon: 'users' },
@@ -45,6 +46,20 @@ function handleLogout() {
             <rect x="13.5" y="3.5" width="7" height="7" rx="1.2" />
             <rect x="3.5" y="13.5" width="7" height="7" rx="1.2" />
             <rect x="13.5" y="13.5" width="7" height="7" rx="1.2" />
+          </svg>
+
+          <svg
+            v-else-if="item.icon === 'events'"
+            class="nav-icon"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.8"
+          >
+            <rect x="3.5" y="5" width="17" height="15" rx="1.8" />
+            <path d="M3.5 9.5h17" stroke-linecap="round" />
+            <path d="M8 3.5v3M16 3.5v3" stroke-linecap="round" />
+            <path d="M8 13.5h3M13 13.5h3M8 16.8h3" stroke-linecap="round" />
           </svg>
 
           <svg
@@ -126,6 +141,19 @@ function handleLogout() {
           >
             <rect x="4" y="3.5" width="16" height="17" rx="1.8" />
             <path d="M7.5 8h9M7.5 12h9M7.5 16h5.5" stroke-linecap="round" />
+          </svg>
+
+          <svg
+            v-else-if="item.icon === 'eventSettings'"
+            class="nav-icon"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.8"
+          >
+            <path d="M4 7h9M17 7h3M4 17h3M11 17h9" stroke-linecap="round" />
+            <circle cx="15" cy="7" r="2" />
+            <circle cx="9" cy="17" r="2" />
           </svg>
 
           {{ item.label }}

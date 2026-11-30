@@ -1,6 +1,8 @@
 <script setup>
-import { ref } from 'vue'
-import { withdrawInterest, confirmAssignment, requestCancellation } from '@/api/shifts'
+import { ref, computed, watch } from 'vue'
+import { useRouter } from 'vue-router'
+import { useAuthStore } from '@/stores/auth'
+import { withdrawInterest, confirmAssignment, requestCancellation, fetchMyTeams } from '@/api/shifts'
 
 const props = defineProps({
   item: { type: Object, default: null }, // { kind: 'interest'|'assignment', shift, ...fields } | null
@@ -10,6 +12,44 @@ const emit = defineEmits(['close', 'updated'])
 
 const busyKey = ref(null)
 const actionError = ref('')
+const router = useRouter()
+const auth = useAuthStore()
+
+// "Your team": the group (car, crew …) the dispatcher put this worker in for this day.
+const teams = ref([])
+watch(
+  () => props.item,
+  async (item) => {
+    teams.value = []
+    if (item?.kind !== 'assignment') return
+    try {
+      teams.value = await fetchMyTeams()
+    } catch {
+      /* the shift itself still shows */
+    }
+  },
+  { immediate: true },
+)
+
+const localDay = (iso) => {
+  const d = new Date(iso)
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+}
+
+const team = computed(() => {
+  const shift = props.item?.shift
+  if (props.item?.kind !== 'assignment' || !shift?.starts_at) return null
+  const eventId = shift.event_id ?? shift.event?.id
+  return teams.value.find((t) => t.event_id === eventId && t.date === localDay(shift.starts_at)) || null
+})
+
+const teammates = computed(() => (team.value?.members || []).filter((m) => m.id !== auth.user?.id))
+
+function openTeamChat() {
+  const id = team.value.chat_conversation_id
+  emit('close')
+  router.push({ name: 'chat', query: { open: id } })
+}
 
 function formatDateRange(shift) {
   if (!shift?.starts_at) return ''
@@ -145,6 +185,19 @@ async function handleRequestCancellation() {
           <dd class="detail-description">{{ item.shift.description }}</dd>
         </div>
       </dl>
+
+      <section v-if="team" class="team-card">
+        <h3 class="team-title">Your team · {{ team.name }}</h3>
+        <p v-if="team.leader_name" class="team-line">
+          <strong>{{ team.is_leader ? 'You are the lead / driver' : `Lead / driver: ${team.leader_name}` }}</strong>
+        </p>
+        <p class="team-line">
+          <span class="team-label">With</span>
+          {{ teammates.length ? teammates.map((m) => m.name).join(', ') : 'no one else yet' }}
+        </p>
+        <p v-if="team.note" class="team-note">{{ team.note }}</p>
+        <button v-if="team.chat_conversation_id" type="button" class="sheet-button" @click="openTeamChat">💬 Team chat</button>
+      </section>
 
       <p v-if="actionError" class="error-banner error-banner--in-sheet" role="alert">{{ actionError }}</p>
 
@@ -333,6 +386,48 @@ async function handleRequestCancellation() {
   display: flex;
   flex-direction: column;
   gap: 0.6rem;
+}
+
+.team-card {
+  margin: 0 0 1rem;
+  padding: 0.8rem 0.9rem;
+  background: rgba(76, 139, 108, 0.08);
+  border: 1px solid rgba(76, 139, 108, 0.3);
+  border-radius: 10px;
+}
+
+.team-title {
+  margin: 0 0 0.4rem;
+  font-size: 0.95rem;
+  font-weight: 700;
+  color: var(--color-ink);
+}
+
+.team-line {
+  margin: 0 0 0.3rem;
+  font-size: 0.85rem;
+  color: var(--color-ink);
+}
+
+.team-label {
+  display: inline-block;
+  margin-right: 0.3rem;
+  font-size: 0.72rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  color: var(--color-slate);
+}
+
+.team-note {
+  margin: 0.4rem 0 0.6rem;
+  font-size: 0.85rem;
+  color: var(--color-ink);
+  white-space: pre-line;
+}
+
+.team-card .sheet-button {
+  margin-top: 0.3rem;
 }
 
 .sheet-button {

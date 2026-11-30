@@ -50,6 +50,16 @@ const pad = (n) => String(n).padStart(2, '0')
 const timeLabel = (minutes) => `${pad(Math.floor(minutes / 60))}:${pad(minutes % 60)}`
 const quarterKey = (dow, quarter) => `${dow}-${quarter}`
 
+// A booking that runs to midnight is stored as 23:59 (see toMinutes) — say so.
+const timeText = (t) => (t === '23:59' ? '24:00' : t)
+const dayText = (ymd) => parseYmd(ymd).toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' })
+
+// "test — Tue 13 Oct, 15:39–18:15": the shift and its exact hours, for the
+// tooltip, the tap explanation and the list.
+function describeBooking(booking) {
+  return { label: booking.label, when: `${dayText(booking.date)}, ${timeText(booking.start_time)}–${timeText(booking.end_time)}` }
+}
+
 function readStoredGranularity() {
   try {
     const stored = Number(localStorage.getItem(STORAGE_KEY))
@@ -86,6 +96,11 @@ const draft = ref(new Set())
 // Quarters a shift is already booked into: quarterKey → the shift's
 // title. Locked — they can't be switched off (see reservedCells below).
 const locked = ref(new Map())
+// The booked stretches for the week on screen, as the server sent them —
+// what the "Booked this week" list shows.
+const reservedSegments = ref([])
+// What was just tapped on a booked cell: { label, when } — the explanation.
+const lockNote = ref(null)
 
 const loading = ref(true)
 const loadError = ref('')
@@ -140,8 +155,10 @@ function slotsFromCells(cells) {
   return slots
 }
 
-// A quarter is reserved if ANY part of it overlaps a booked stretch.
-// Only the first label is kept when two bookings touch the same quarter.
+// A quarter is reserved if ANY part of it overlaps a booked stretch. Each
+// reserved quarter remembers which booking it came from ({ label, date,
+// start_time, end_time }) so the grid can say WHY it's locked — only the
+// first booking is kept when two touch the same quarter.
 function reservedCells(segments) {
   const cells = new Map()
   for (const seg of segments) {
@@ -150,7 +167,7 @@ function reservedCells(segments) {
     const end = toMinutes(seg.end_time)
     for (let q = 0; q < QUARTERS_PER_DAY; q++) {
       const key = quarterKey(dow, q)
-      if (start < (q + 1) * QUARTER && end > q * QUARTER && !cells.has(key)) cells.set(key, seg.label)
+      if (start < (q + 1) * QUARTER && end > q * QUARTER && !cells.has(key)) cells.set(key, seg)
     }
   }
   return cells
@@ -178,6 +195,8 @@ async function load() {
     ])
     if (seq !== loadSeq) return
     locked.value = reservedCells(reserved)
+    reservedSegments.value = reserved
+    lockNote.value = null
     // A booked quarter is always "on", and counts as already saved: it
     // may not have an availability row yet (a dispatcher can assign
     // someone without one), and the next save writes it — but it must
@@ -211,6 +230,7 @@ async function changeWeek(deltaWeeks) {
   if (deltaWeeks < 0 && !canGoBack.value) return
   if (dirty.value && !window.confirm('Discard your unsaved changes for this week?')) return
   weekStart.value = addDays(weekStart.value, deltaWeeks * 7)
+  lockNote.value = null
   savedNote.value = ''
   saveError.value = ''
   await load()
@@ -263,32 +283,79 @@ function cellView(dow, row) {
   const states = quarters.map((q) => quarterState(dow, q))
   const allSame = states.every((s) => s === states[0])
   const lockedQuarter = quarters.find((q) => locked.value.has(quarterKey(dow, q)))
-  const title =
-    lockedQuarter !== undefined ? `Booked: ${locked.value.get(quarterKey(dow, lockedQuarter))}` : undefined
+  const booking = lockedQuarter !== undefined ? locked.value.get(quarterKey(dow, lockedQuarter)) : null
+  const described = booking ? describeBooking(booking) : null
+  const title = described ? `Booked: ${described.label} (${described.when})` : undefined
   const on = states.every((s) => s === 'saved' || s === 'added' || s === 'locked')
+  const common = { on, booking, title, bookingLabel: booking?.label ?? '', labelText: '' }
 
   if (allSame) {
-    return { cls: `cell--${states[0]}`, style: null, on, allLocked: states[0] === 'locked', hasLock: states[0] === 'locked', title }
+    const all = states[0] === 'locked'
+    return { ...common, cls: `cell--${states[0]}`, style: null, lockedBands: [], allLocked: all, hasLock: all }
   }
   const n = states.length
   const stops = states.map((s, i) => `${STATE_COLORS[s]} ${(i * 100) / n}% ${((i + 1) * 100) / n}%`).join(', ')
   return {
+    ...common,
     cls: 'cell--mixed',
     style: { background: `linear-gradient(to bottom, ${stops})` },
-    on,
+    // The booked part is drawn striped on top of the bands below — in the
+    // gradient alone it was the same green as the worker's OWN availability,
+    // so an hour that was half theirs and half booked looked all theirs.
+    lockedBands: lockedBandsOf(states),
     allLocked: false,
     hasLock: lockedQuarter !== undefined,
-    title,
   }
+}
+
+// Where, as a fraction of the cell's height, its booked quarters sit.
+function lockedBandsOf(states) {
+  const n = states.length
+  const bands = []
+  let start = null
+  for (let i = 0; i <= n; i++) {
+    const isLocked = i < n && states[i] === 'locked'
+    if (isLocked && start === null) start = i
+    if (!isLocked && start !== null) {
+      bands.push({ top: `${(start * 100) / n}%`, height: `${((i - start) * 100) / n}%` })
+      start = null
+    }
+  }
+  return bands
 }
 
 const viewRows = computed(() => {
   const rowCount = QUARTERS_PER_DAY / stepQuarters.value
-  return Array.from({ length: rowCount }, (_, row) => {
+  const rows = Array.from({ length: rowCount }, (_, row) => {
     const minutes = row * granularity.value
     return { row, minutes, label: timeLabel(minutes), cells: DAY_ORDER.map((dow) => cellView(dow, row)) }
   })
+
+  // Write the shift's name once, on the first wholly-booked row of each
+  // stretch, so a three-hour block says "test" once rather than on every
+  // row — and a different booking right after it gets its own name.
+  DAY_ORDER.forEach((_, i) => {
+    let previous = null
+    for (const r of rows) {
+      const c = r.cells[i]
+      if (c.allLocked) {
+        c.labelText = c.bookingLabel !== previous ? c.bookingLabel : ''
+        previous = c.bookingLabel
+      } else {
+        previous = null
+      }
+    }
+  })
+  return rows
 })
+
+// "Booked this week": the same stretches, in words, for anyone who can't hover.
+const bookings = computed(() =>
+  reservedSegments.value.map((seg, i) => {
+    const { label, when } = describeBooking(seg)
+    return { key: `${i}-${seg.date}-${seg.start_time}`, label, when }
+  })
+)
 
 // ---- Editing ----------------------------------------------------------
 // One rule for a cell, a whole day and a whole row alike: booked
@@ -309,9 +376,25 @@ function toggleLine(allKeys) {
   savedNote.value = ''
 }
 
-const toggleCell = (dow, row) => toggleLine(cellQuarters(row).map((q) => quarterKey(dow, q)))
-const toggleDay = (dow) => toggleLine(Array.from({ length: QUARTERS_PER_DAY }, (_, q) => quarterKey(dow, q)))
-const toggleRow = (row) => toggleLine(DAY_ORDER.flatMap((dow) => cellQuarters(row).map((q) => quarterKey(dow, q))))
+// Tapping a cell that holds booked time says what the booking is. Before
+// this it did nothing at all — on a phone there's no hover, so the person
+// was left staring at a cell that wouldn't change, with no way to learn why.
+function toggleCell(dow, row) {
+  const keys = cellQuarters(row).map((q) => quarterKey(dow, q))
+  const lockedKey = keys.find((k) => locked.value.has(k))
+  lockNote.value = lockedKey ? describeBooking(locked.value.get(lockedKey)) : null
+  toggleLine(keys)
+}
+
+function toggleDay(dow) {
+  lockNote.value = null
+  toggleLine(Array.from({ length: QUARTERS_PER_DAY }, (_, q) => quarterKey(dow, q)))
+}
+
+function toggleRow(row) {
+  lockNote.value = null
+  toggleLine(DAY_ORDER.flatMap((dow) => cellQuarters(row).map((q) => quarterKey(dow, q))))
+}
 
 function discard() {
   draft.value = new Set(saved.value)
@@ -389,6 +472,15 @@ async function handleConfirmRepeat(repeat) {
     <p v-else-if="loadError" class="error-banner" role="alert">{{ loadError }}</p>
 
     <template v-else>
+      <p v-if="lockNote" class="lock-note" role="status">
+        <span>
+          <strong>Booked: {{ lockNote.label }}</strong> — {{ lockNote.when }}. You're assigned to this shift, so
+          these hours stay available and can't be removed. To change that, open the shift in
+          <RouterLink to="/jobs">Jobs</RouterLink> and request a cancellation.
+        </span>
+        <button class="lock-note-close" aria-label="Dismiss" @click="lockNote = null">×</button>
+      </p>
+
       <div ref="gridScroll" class="grid-scroll">
         <div class="grid">
           <div class="corner"></div>
@@ -418,7 +510,10 @@ async function handleConfirmRepeat(repeat) {
               :aria-label="`${DAY_LABELS[DAY_ORDER[i]]} ${r.label}`"
               :title="c.title"
               @click="toggleCell(DAY_ORDER[i], r.row)"
-            ></button>
+            >
+              <span v-for="(band, bi) in c.lockedBands" :key="bi" class="locked-band" :style="band"></span>
+              <span v-if="c.labelText" class="cell-label">{{ c.labelText }}</span>
+            </button>
           </template>
         </div>
       </div>
@@ -427,8 +522,21 @@ async function handleConfirmRepeat(repeat) {
         <li><span class="swatch swatch--saved"></span>Saved</li>
         <li><span class="swatch swatch--added"></span>Added — not saved</li>
         <li><span class="swatch swatch--removed"></span>Removed — not saved</li>
-        <li><span class="swatch swatch--locked"></span>Booked for a shift — can't be removed</li>
+        <li><span class="swatch swatch--locked"></span>Booked for a shift — can't be removed (tap one to see which)</li>
       </ul>
+
+      <section v-if="bookings.length > 0" class="bookings">
+        <h3 class="bookings-title">Booked this week</h3>
+        <ul class="bookings-list">
+          <li v-for="b in bookings" :key="b.key">
+            <strong>{{ b.label }}</strong> — {{ b.when }}
+          </li>
+        </ul>
+        <p class="bookings-hint">
+          You're assigned to these, so the hours stay available. To change that, request a cancellation
+          from the shift in <RouterLink to="/jobs">Jobs</RouterLink>.
+        </p>
+      </section>
       <p v-if="granularity > QUARTER" class="zoom-hint">
         A partly filled cell means only part of that period is available — zoom in to see exactly when.
       </p>
@@ -620,6 +728,7 @@ async function handleConfirmRepeat(repeat) {
 
 .cell {
   position: relative;
+  overflow: hidden; /* the striped booked bands must follow the rounded corners */
   border: 1px solid var(--color-line);
   border-radius: 4px;
   background: #fff;
@@ -660,6 +769,36 @@ async function handleConfirmRepeat(repeat) {
   cursor: not-allowed;
 }
 
+/* The booked part of a cell that is only partly booked, drawn over its bands. */
+.locked-band {
+  position: absolute;
+  left: 0;
+  right: 0;
+  background: repeating-linear-gradient(135deg, var(--color-green) 0 4px, rgba(255, 255, 255, 0.4) 4px 8px);
+  pointer-events: none;
+}
+
+/* The shift's name, once, at the start of each booked stretch. A small dark
+   pill so it reads over the stripes. */
+.cell-label {
+  position: absolute;
+  top: 50%;
+  left: 3px;
+  max-width: calc(100% - 14px);
+  transform: translateY(-50%);
+  padding: 0 0.25rem;
+  font-size: 0.6rem;
+  font-weight: 700;
+  line-height: 1.5;
+  color: #fff;
+  background: var(--color-ink);
+  border-radius: 3px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  pointer-events: none;
+}
+
 /* Where a booking sits inside a cell that isn't entirely booked. */
 .cell--has-lock::after {
   content: '🔒';
@@ -675,6 +814,69 @@ async function handleConfirmRepeat(repeat) {
    stay readable at the finer zooms. */
 .cell--hour-start {
   border-top-color: var(--color-slate);
+}
+
+.lock-note {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.6rem;
+  margin: 0 0 0.75rem;
+  padding: 0.7rem 0.8rem;
+  font-size: 0.8rem;
+  line-height: 1.5;
+  color: var(--color-ink);
+  background: rgba(76, 139, 108, 0.12);
+  border: 1px solid rgba(76, 139, 108, 0.45);
+  border-radius: 8px;
+}
+
+.lock-note a,
+.bookings-hint a {
+  font-weight: 700;
+  color: var(--color-amber-dark);
+}
+
+.lock-note-close {
+  flex-shrink: 0;
+  background: none;
+  border: none;
+  padding: 0 0.25rem;
+  font-size: 1.1rem;
+  line-height: 1;
+  color: var(--color-slate);
+  cursor: pointer;
+}
+
+.bookings {
+  margin: 0.25rem 0 0.9rem;
+  padding: 0.75rem 0.9rem;
+  background: #fff;
+  border: 1px solid var(--color-line);
+  border-radius: 10px;
+}
+
+.bookings-title {
+  margin: 0 0 0.4rem;
+  font-family: var(--font-display);
+  font-size: 0.88rem;
+  font-weight: 700;
+  color: var(--color-ink);
+}
+
+.bookings-list {
+  margin: 0 0 0.5rem;
+  padding-left: 1.1rem;
+  font-size: 0.82rem;
+  line-height: 1.6;
+  color: var(--color-ink);
+}
+
+.bookings-hint {
+  margin: 0;
+  font-size: 0.76rem;
+  line-height: 1.5;
+  color: var(--color-slate);
 }
 
 .legend {

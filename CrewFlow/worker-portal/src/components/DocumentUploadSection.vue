@@ -60,6 +60,8 @@ async function handleUpload(typeKey) {
   <div>
     <p v-if="loading" class="coming-soon">Loading…</p>
 
+    <p v-else-if="types.length === 0" class="coming-soon">No documents are requested here right now.</p>
+
     <div v-else class="doc-checklist">
       <div v-for="type in types" :key="type.key" class="doc-row">
         <div class="doc-row-top">

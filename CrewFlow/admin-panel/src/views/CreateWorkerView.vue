@@ -3,18 +3,15 @@ import { ref, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
 import AppShell from '@/components/layout/AppShell.vue'
 import {
-  fetchQualifications,
   fetchBranches,
   registerWorker,
   updateWorker,
   updateEmployment,
-  grantQualification,
   syncAvailability,
 } from '@/api/workers'
 
 const router = useRouter()
 
-const qualifications = ref([])
 const branches = ref([])
 
 const DAY_LABELS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday']
@@ -43,8 +40,6 @@ const employeeNumber = ref('')
 const homeBranchId = ref('')
 const worksNightShifts = ref(false)
 
-// Qualification selection.
-const selectedQualificationIds = ref([])
 
 // One row per day of the week.
 const availabilityRows = ref(
@@ -60,9 +55,7 @@ const submitting = ref(false)
 const errorMessage = ref('')
 
 onMounted(async () => {
-  const [q, b] = await Promise.all([fetchQualifications(), fetchBranches()])
-  qualifications.value = q
-  branches.value = b
+  branches.value = await fetchBranches()
 })
 
 async function handleSubmit() {
@@ -95,10 +88,6 @@ async function handleSubmit() {
       home_branch_id: homeBranchId.value || null,
       works_night_shifts: worksNightShifts.value,
     })
-
-    for (const qualificationId of selectedQualificationIds.value) {
-      await grantQualification(user.id, qualificationId)
-    }
 
     const slots = availabilityRows.value
       .filter((row) => row.enabled)
@@ -232,19 +221,6 @@ async function handleSubmit() {
           <input type="checkbox" v-model="worksNightShifts" />
           Willing to work night shifts
         </label>
-      </section>
-
-      <section class="form-section">
-        <h2 class="section-title">Qualifications</h2>
-        <div class="checkbox-grid">
-          <label v-for="q in qualifications" :key="q.id" class="checkbox-item">
-            <input type="checkbox" :value="q.id" v-model="selectedQualificationIds" />
-            {{ q.name }}
-          </label>
-          <p v-if="qualifications.length === 0" class="empty-note">
-            No qualifications defined yet.
-          </p>
-        </div>
       </section>
 
       <section class="form-section">

@@ -1,9 +1,10 @@
 <script setup>
 import { ref, onMounted, computed, watch } from 'vue'
 import AppShell from '@/components/layout/AppShell.vue'
+import WorkerWeekModal from '@/components/WorkerWeekModal.vue'
+import { describeWorkAuthorizationChange } from '@/utils/workAuthorizationChange'
+import { assignabilityIssues, hasAvailabilityThisWeek } from '@/utils/workerWeek'
 import { fetchWorkers, fetchQualifications, fetchBranches } from '@/api/workers'
-
-const DAY_LABELS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday']
 
 const workers = ref([])
 const qualifications = ref([])
@@ -21,6 +22,9 @@ const eligibleOnly = ref(false)
 const availableDate = ref('') // YYYY-MM-DD
 const time = ref('')
 const workAuthorizationStatus = ref('')
+const changedByWorker = ref(false) // the review queue: confirmed documents the worker has since changed
+
+const openWorker = ref(null) // the worker whose week is open in the popup
 
 const hasTimeFilter = computed(() => !!availableDate.value && !!time.value)
 const timeFilterIncomplete = computed(() => !!availableDate.value !== !!time.value)
@@ -45,6 +49,7 @@ async function loadWorkers() {
       date: availableDate.value,
       time: hasTimeFilter.value ? time.value : '',
       workAuthorizationStatus: workAuthorizationStatus.value,
+      workAuthorizationChanged: changedByWorker.value,
     })
   } catch {
     errorMessage.value = 'Could not load workers. Check your connection and try again.'
@@ -61,33 +66,27 @@ onMounted(async () => {
 // Re-query whenever a filter changes, except while the date/time pair is
 // half-filled (avoids firing a request with only one of the two set).
 watch(
-  [search, qualificationId, branchId, workTimeModel, nightShift, eligibleOnly, availableDate, time, workAuthorizationStatus],
+  [search, qualificationId, branchId, workTimeModel, nightShift, eligibleOnly, availableDate, time, workAuthorizationStatus, changedByWorker],
   () => {
     if (timeFilterIncomplete.value) return
     loadWorkers()
   },
 )
 
-function formatTime(value) {
-  return value?.slice(0, 5) ?? ''
+// Hover text for the "Changed by worker" badge — when, and what the admin had confirmed before.
+function changeSummary(worker) {
+  const change = describeWorkAuthorizationChange(worker.work_authorization_change)
+  return change ? `Changed on ${change.when} — before: ${change.before}` : ''
 }
 
-// A dated slot reads "Tue 6 Oct"; a weekly template row (no date — what
-// the create-worker form writes) reads "Tue (weekly)". `date` is built
-// from its parts, not parsed with new Date('YYYY-MM-DD'), which would
-// read it as UTC midnight and show the previous day west of UTC.
-function slotDayLabel(slot) {
-  if (slot.date) {
-    const [y, m, d] = slot.date.split('-').map(Number)
-    return new Date(y, m - 1, d).toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' })
-  }
-  return `${DAY_LABELS[slot.day_of_week].slice(0, 3)} (weekly)`
+// The list's one-word status: any availability in the current week.
+function isAvailable(worker) {
+  return hasAvailabilityThisWeek(worker.availability)
 }
 
-// The card only has room for the near term — the directory already sends
-// just the next two weeks of dated slots, but a busy worker can still
-// have a lot of them.
-const MAX_SLOT_CHIPS = 8
+function issuesText(worker) {
+  return assignabilityIssues(worker).join(' · ')
+}
 </script>
 
 <template>
@@ -138,6 +137,11 @@ const MAX_SLOT_CHIPS = 8
         </label>
 
         <label class="night-filter">
+          <input type="checkbox" v-model="changedByWorker" />
+          Documents changed by worker
+        </label>
+
+        <label class="night-filter">
           <input type="checkbox" v-model="eligibleOnly" />
           Assignable right now
         </label>
@@ -157,57 +161,58 @@ const MAX_SLOT_CHIPS = 8
     <section v-else class="panel results-panel">
       <p class="result-count">{{ workers.length }} worker{{ workers.length === 1 ? '' : 's' }} found</p>
 
-      <RouterLink
-        v-for="worker in workers"
-        :key="worker.user_id"
-        :to="`/workers/${worker.user_id}`"
-        class="worker-card"
-      >
-        <header class="worker-card-header">
-          <div>
-            <span class="worker-name">{{ worker.name }}</span>
-            <span class="worker-personnel">{{ worker.employee_number || worker.personnel_number }}</span>
-            <span v-if="worker.works_night_shifts" class="night-badge">🌙 Night shifts</span>
-            <span v-if="worker.status !== 'active'" class="status-badge status-badge--employment">
-              Employment: {{ worker.status }}
+      <div v-if="workers.length" class="list-head" aria-hidden="true">
+        <span>Worker</span>
+        <span class="col-branch">Branch</span>
+        <span class="col-status">This week</span>
+      </div>
+
+      <ul v-if="workers.length" class="worker-list">
+        <li v-for="worker in workers" :key="worker.user_id">
+          <button type="button" class="worker-row" @click="openWorker = worker">
+            <span class="cell-name">
+              <span class="worker-name">{{ worker.name }}</span>
+              <span class="worker-personnel">{{ worker.employee_number || worker.personnel_number }}</span>
+              <span v-if="worker.works_night_shifts" class="mini-badge" title="Works night shifts">🌙</span>
+              <span
+                v-if="worker.work_authorization_change"
+                class="mini-badge mini-badge--changed"
+                :title="changeSummary(worker)"
+              >
+                Changed by worker
+              </span>
+              <span
+                v-if="issuesText(worker)"
+                class="mini-badge mini-badge--issue"
+                :title="issuesText(worker)"
+              >
+                Not assignable
+              </span>
             </span>
-            <span
-              v-if="!['valid', 'not_required'].includes(worker.work_authorization_status)"
-              class="status-badge status-badge--auth"
-            >
-              Work authorization: {{ worker.work_authorization_status }}
+            <span class="cell-branch">{{ worker.home_branch_name || '—' }}</span>
+            <span class="cell-status">
+              <span
+                class="pill"
+                :class="isAvailable(worker) ? 'pill--on' : 'pill--off'"
+                :title="isAvailable(worker) ? 'Has availability this week' : 'No availability this week'"
+              >
+                {{ isAvailable(worker) ? 'Available' : 'No availability' }}
+              </span>
+              <span class="chevron" aria-hidden="true">›</span>
             </span>
-          </div>
-          <span class="worker-branch">{{ worker.home_branch_name || 'No branch set' }}</span>
-        </header>
+          </button>
+        </li>
+      </ul>
 
-        <p class="worker-contact">
-          {{ worker.email }} · {{ worker.phone || 'no phone' }}
-          <template v-if="worker.active_contract">
-            · {{ worker.active_contract.work_time_model }} ({{ worker.active_contract.contract_type }})
-            <span v-if="worker.active_contract.is_marginal">· marginal</span>
-          </template>
-          <span v-else class="no-contract"> · no active contract</span>
-        </p>
-
-        <div class="worker-quals">
-          <span v-if="worker.qualifications.length === 0" class="no-quals">No qualifications on file</span>
-          <span v-for="q in worker.qualifications" :key="q.id" class="qual-chip">{{ q.name }}</span>
-        </div>
-
-        <div class="worker-availability">
-          <span v-if="worker.availability.length === 0" class="no-avail">No availability on file</span>
-          <span v-for="(slot, i) in worker.availability.slice(0, MAX_SLOT_CHIPS)" :key="i" class="avail-chip">
-            {{ slotDayLabel(slot) }} {{ formatTime(slot.start_time) }}–{{ formatTime(slot.end_time) }}
-          </span>
-          <span v-if="worker.availability.length > MAX_SLOT_CHIPS" class="avail-more">
-            +{{ worker.availability.length - MAX_SLOT_CHIPS }} more
-          </span>
-        </div>
-      </RouterLink>
-
-      <p v-if="workers.length === 0" class="empty-note">No workers match these filters.</p>
+      <p v-else class="empty-note">No workers match these filters.</p>
     </section>
+
+    <WorkerWeekModal
+      v-if="openWorker"
+      :worker="openWorker"
+      :start-date="availableDate"
+      @close="openWorker = null"
+    />
   </AppShell>
 </template>
 
@@ -284,36 +289,6 @@ const MAX_SLOT_CHIPS = 8
   padding: 0 0.3rem;
 }
 
-.night-badge {
-  display: inline-block;
-  font-size: 0.72rem;
-  font-weight: 600;
-  color: var(--color-ink);
-  background: rgba(224, 151, 58, 0.25);
-  padding: 0.1rem 0.5rem;
-  border-radius: 999px;
-  margin-left: 0.5rem;
-}
-
-.status-badge {
-  display: inline-block;
-  font-size: 0.72rem;
-  font-weight: 600;
-  padding: 0.1rem 0.5rem;
-  border-radius: 999px;
-  margin-left: 0.5rem;
-}
-
-.status-badge--employment {
-  color: var(--color-amber-dark);
-  background: rgba(224, 151, 58, 0.16);
-}
-
-.status-badge--auth {
-  color: var(--color-danger);
-  background: rgba(181, 83, 63, 0.12);
-}
-
 .filter-hint {
   margin: 0.6rem 0 0;
   font-size: 0.8rem;
@@ -338,91 +313,146 @@ const MAX_SLOT_CHIPS = 8
   margin: 0 0 1rem;
 }
 
-.worker-card {
-  display: block;
-  border: 1px solid var(--color-line);
-  border-radius: 8px;
-  padding: 1rem 1.1rem;
-  margin-bottom: 0.75rem;
-  text-decoration: none;
+.list-head,
+.worker-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 9rem 11.5rem;
+  align-items: center;
+  gap: 1rem;
+}
+
+.list-head {
+  padding: 0 0.9rem 0.4rem;
+  font-size: 0.72rem;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--color-slate);
+  border-bottom: 1px solid var(--color-line);
+}
+
+.col-status {
+  text-align: right;
+  padding-right: 1.4rem;
+}
+
+.worker-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.worker-row {
+  width: 100%;
+  padding: 0.6rem 0.9rem;
+  border: 0;
+  border-bottom: 1px solid var(--color-line);
+  background: transparent;
+  text-align: left;
+  font-size: 0.88rem;
   color: inherit;
-  transition: border-color 0.15s ease;
+  cursor: pointer;
 }
 
-.worker-card:hover {
-  border-color: var(--color-amber);
+.worker-row:hover {
+  background: rgba(224, 151, 58, 0.07);
 }
 
-.worker-card-header {
+.worker-row:focus-visible {
+  outline: none;
+  background: rgba(224, 151, 58, 0.07);
+  box-shadow: inset 0 0 0 2px var(--color-amber);
+}
+
+.cell-name {
   display: flex;
+  flex-wrap: wrap;
   align-items: baseline;
-  justify-content: space-between;
+  gap: 0.25rem 0.5rem;
+  min-width: 0;
 }
 
 .worker-name {
   font-weight: 700;
-  margin-right: 0.5rem;
 }
 
 .worker-personnel {
   font-family: var(--font-mono);
-  font-size: 0.78rem;
+  font-size: 0.75rem;
   color: var(--color-slate);
 }
 
-.worker-branch {
-  font-size: 0.8rem;
+.cell-branch {
   color: var(--color-slate);
-}
-
-.worker-contact {
   font-size: 0.82rem;
-  color: var(--color-slate);
-  margin: 0.3rem 0 0.75rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
-.no-contract {
-  color: var(--color-danger);
-}
-
-.worker-quals,
-.worker-availability {
+.cell-status {
   display: flex;
-  flex-wrap: wrap;
-  gap: 0.35rem;
-  margin-top: 0.4rem;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0.6rem;
 }
 
-.qual-chip {
-  background: rgba(224, 151, 58, 0.14);
-  color: var(--color-amber-dark);
-  font-size: 0.76rem;
+.chevron {
+  color: var(--color-slate);
+  font-size: 1.1rem;
+  width: 0.8rem;
+}
+
+.pill {
+  font-size: 0.74rem;
   font-weight: 600;
-  padding: 0.15rem 0.5rem;
+  padding: 0.18rem 0.65rem;
   border-radius: 999px;
+  white-space: nowrap;
 }
 
-.avail-chip {
-  background: rgba(76, 139, 108, 0.13);
+.pill--on {
   color: var(--color-green);
-  font-size: 0.76rem;
+  background: rgba(76, 139, 108, 0.13);
+}
+
+.pill--off {
+  color: var(--color-slate);
+  background: rgba(74, 90, 106, 0.1);
+}
+
+.mini-badge {
+  font-size: 0.68rem;
   font-weight: 600;
-  padding: 0.15rem 0.5rem;
+  padding: 0.05rem 0.45rem;
   border-radius: 999px;
+  background: rgba(224, 151, 58, 0.2);
+  color: var(--color-ink);
 }
 
-.no-quals,
-.avail-more {
-  font-size: 0.76rem;
-  font-weight: 600;
-  color: var(--color-slate);
-  align-self: center;
+.mini-badge--changed {
+  background: rgba(224, 151, 58, 0.24);
 }
 
-.no-avail {
-  font-size: 0.78rem;
-  color: var(--color-slate);
-  font-style: italic;
+.mini-badge--issue {
+  color: var(--color-danger);
+  background: rgba(181, 83, 63, 0.12);
+}
+
+@media (max-width: 640px) {
+  .list-head,
+  .worker-row {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+
+  .col-branch,
+  .cell-branch {
+    display: none;
+  }
+
+  .col-status {
+    padding-right: 0;
+  }
 }
 
 .empty-note {

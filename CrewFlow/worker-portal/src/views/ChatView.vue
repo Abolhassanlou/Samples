@@ -1,10 +1,12 @@
 <script setup>
 import { ref, onMounted, nextTick } from 'vue'
+import { useRoute } from 'vue-router'
 import AppShell from '@/components/layout/AppShell.vue'
 import { useAuthStore } from '@/stores/auth'
 import { fetchConversations, fetchMessages, sendMessage } from '@/api/chats'
 
 const auth = useAuthStore()
+const route = useRoute()
 
 const conversations = ref([])
 const loading = ref(true)
@@ -32,7 +34,13 @@ async function loadConversations() {
   }
 }
 
-onMounted(loadConversations)
+// /chat?open=<id> (the "Team chat" button on a shift) lands straight in that conversation.
+onMounted(async () => {
+  await loadConversations()
+  const wanted = Number(route.query.open)
+  const found = wanted ? conversations.value.find((c) => c.id === wanted) : null
+  if (found) await openConversation(found)
+})
 
 function conversationTitle(conversation) {
   if (conversation.title) return conversation.title

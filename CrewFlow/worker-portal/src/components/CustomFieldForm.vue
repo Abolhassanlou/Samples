@@ -12,6 +12,8 @@ const props = defineProps({
 const emit = defineEmits(['save'])
 
 const values = ref({})
+// "Valid until" per question — only used by questions that have an expiry (a driving licence).
+const dates = ref({})
 const formEl = ref(null)
 // Set by the first Save click. Until then nothing is flagged — a required
 // field isn't "wrong" just because the person hasn't reached it yet.
@@ -37,6 +39,12 @@ function resetValues() {
     }
   }
   values.value = map
+
+  const dateMap = {}
+  for (const field of props.fields) {
+    dateMap[field.id] = props.answers.find((a) => a.custom_field_definition_id === field.id)?.valid_until || ''
+  }
+  dates.value = dateMap
   attempted.value = false
 }
 
@@ -64,6 +72,28 @@ function isEmptyAnswer(field, raw) {
   return raw === null || raw === undefined || String(raw).trim() === ''
 }
 
+// Does the answer claim the thing the date belongs to? "Driving licence: Yes" does,
+// "No" or nothing doesn't. Matches the server (CustomFieldAnswerController::isPositive).
+function isPositive(field, raw) {
+  if (field.field_type === 'boolean') return raw === 'true'
+  return !isEmptyAnswer(field, raw)
+}
+
+// The date input only appears for a question with an expiry that is answered "yes".
+const asksForDate = (field) => !!field.has_expiry && isPositive(field, values.value[field.id])
+
+// Local today as YYYY-MM-DD — compared as text, never via new Date('YYYY-MM-DD') (UTC).
+function todayKey() {
+  const d = new Date()
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+}
+const isExpired = (field) => asksForDate(field) && !!dates.value[field.id] && dates.value[field.id] < todayKey()
+
+const missingDates = computed(() =>
+  attempted.value ? props.fields.filter((f) => asksForDate(f) && !dates.value[f.id]) : []
+)
+const isMissingDate = (field) => missingDates.value.some((f) => f.id === field.id)
+
 // Live once the person has tried to save: fixing a field clears its flag
 // straight away, without having to press Save again to find out.
 const missingFields = computed(() =>
@@ -74,7 +104,7 @@ const isMissing = (field) => missingFields.value.some((f) => f.id === field.id)
 async function handleSave() {
   attempted.value = true
 
-  if (missingFields.value.length > 0) {
+  if (missingFields.value.length > 0 || missingDates.value.length > 0) {
     // The Save button is at the bottom of a possibly long form — take the
     // person to the first thing that needs filling in.
     await nextTick()
@@ -85,6 +115,7 @@ async function handleSave() {
   const payload = props.fields.map((field) => ({
     custom_field_definition_id: field.id,
     value: toStoredValue(field, values.value[field.id]),
+    valid_until: asksForDate(field) ? dates.value[field.id] || null : null,
   }))
   emit('save', payload)
 }
@@ -94,7 +125,7 @@ async function handleSave() {
   <div ref="formEl" class="custom-field-form">
     <p v-if="fields.length === 0" class="empty-note">Nothing to fill in here yet.</p>
 
-    <label v-for="field in fields" :key="field.id" class="field" :class="{ 'field--missing': isMissing(field) }">
+    <label v-for="field in fields" :key="field.id" class="field" :class="{ 'field--missing': isMissing(field) || isMissingDate(field) }">
       <span class="field-label">{{ field.label }}<span v-if="field.is_required" class="required-mark">*</span></span>
 
       <input
@@ -137,6 +168,12 @@ async function handleSave() {
         />
         Yes
       </label>
+      <div v-if="asksForDate(field)" class="expiry-row">
+        <span class="expiry-label">Valid until<span class="required-mark">*</span></span>
+        <input v-model="dates[field.id]" type="date" class="field-input expiry-input" :aria-invalid="isMissingDate(field)" />
+      </div>
+      <span v-if="isExpired(field)" class="field-warning">This has expired — enter the new date once you have renewed it.</span>
+      <span v-if="isMissingDate(field)" class="field-error" role="alert">Enter the date it is valid until.</span>
       <span v-if="isMissing(field)" class="field-error" role="alert">
         {{ field.field_type === 'multi_select' ? 'Choose at least one.' : 'This question is required.' }}
       </span>
@@ -144,6 +181,9 @@ async function handleSave() {
 
     <p v-if="missingFields.length > 0" class="error-note" role="alert">
       Not saved yet — please answer: {{ missingFields.map((f) => f.label).join(', ') }}.
+    </p>
+    <p v-else-if="missingDates.length > 0" class="error-note" role="alert">
+      Not saved yet — please enter the valid-until date for: {{ missingDates.map((f) => f.label).join(', ') }}.
     </p>
 
     <button v-if="fields.length > 0" class="save-button" :disabled="saving" @click="handleSave">
@@ -184,6 +224,35 @@ async function handleSave() {
 }
 
 .field--missing .field-input {
+  border-color: var(--color-danger);
+}
+
+.expiry-row {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  margin-top: 0.5rem;
+}
+
+.expiry-label {
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--color-slate);
+}
+
+.expiry-input {
+  max-width: 11rem;
+}
+
+.field-warning {
+  display: block;
+  margin-top: 0.3rem;
+  font-size: 0.76rem;
+  font-weight: 600;
+  color: var(--color-amber-dark);
+}
+
+.field--missing .expiry-input {
   border-color: var(--color-danger);
 }
 
