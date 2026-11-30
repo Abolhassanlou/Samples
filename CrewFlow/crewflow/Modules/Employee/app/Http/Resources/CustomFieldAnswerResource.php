@@ -13,6 +13,9 @@ class CustomFieldAnswerResource extends JsonResource
             'id' => $this->id,
             'custom_field_definition_id' => $this->custom_field_definition_id,
             'value' => $this->value,
+            // Only for a question with an expiry (e.g. a driving licence).
+            'valid_until' => $this->valid_until?->toDateString(),
+            'is_expired' => $this->valid_until !== null && $this->valid_until->toDateString() < now()->toDateString(),
         ];
     }
 }

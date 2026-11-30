@@ -41,16 +41,15 @@ function handleLogout() {
         <div class="nested-group">
           <AccordionItem label="Personal details" nested>
             <PersonalDetailsForm />
-            <div class="custom-questions">
-              <h4 class="custom-questions-title">Additional questions from your company</h4>
-              <CustomFieldSection category="personal_info" />
-            </div>
+            <CustomFieldSection category="personal_info" title="Additional questions from your company" hide-when-empty />
           </AccordionItem>
           <AccordionItem label="Address" nested>
             <AddressForm />
+            <CustomFieldSection category="address" title="Additional questions from your company" hide-when-empty />
           </AccordionItem>
           <AccordionItem label="Bank details" nested>
             <BankDetailsForm />
+            <CustomFieldSection category="bank" title="Additional questions from your company" hide-when-empty />
           </AccordionItem>
           <AccordionItem label="Skills" hint="Size, car, license, experience, and more" nested>
             <CustomFieldSection category="skill" />
@@ -188,19 +187,6 @@ function handleLogout() {
   color: var(--color-slate);
   line-height: 1.5;
   margin: 0;
-}
-
-.custom-questions {
-  margin-top: 1.25rem;
-  padding-top: 1.25rem;
-  border-top: 1px dashed var(--color-line);
-}
-
-.custom-questions-title {
-  font-family: var(--font-display);
-  font-size: 0.85rem;
-  color: var(--color-slate);
-  margin: 0 0 0.9rem;
 }
 
 .logout-button {

@@ -20,6 +20,8 @@ class CompanySettingsRequest extends FormRequest
             'warning_hour_threshold' => ['nullable', 'integer', 'min:0'],
             'warning_income_threshold' => ['nullable', 'numeric', 'min:0'],
             'gps_checkin_required' => ['sometimes', 'boolean'],
+            // null = keep team chats forever, 0 = delete when the event ends, N = N days after.
+            'team_chat_retention_days' => ['nullable', 'integer', 'min:0', 'max:3650'],
         ];
     }
 }

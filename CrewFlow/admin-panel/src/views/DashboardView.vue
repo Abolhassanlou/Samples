@@ -50,8 +50,10 @@ const STATUS_LABELS = {
     <p class="page-lead">
       Start with
       <RouterLink to="/users">Users</RouterLink> to see who's registered and manage access, or
-      <RouterLink to="/shifts">Shifts</RouterLink> to staff upcoming work.
+      <RouterLink to="/events">Events</RouterLink> to staff upcoming work.
     </p>
+
+    <RouterLink to="/events" class="event-list-button">Event list</RouterLink>
 
     <section v-if="hasAccess" class="panel">
       <h2 class="panel-title">Work authorization needs attention</h2>
@@ -101,6 +103,18 @@ const STATUS_LABELS = {
 .page-lead {
   color: var(--color-slate);
   margin: 0 0 1.5rem;
+}
+
+.event-list-button {
+  display: inline-block;
+  margin: 0 0 1.5rem;
+  padding: 0.6rem 1.2rem;
+  font-size: 0.9rem;
+  font-weight: 600;
+  color: var(--color-ink);
+  background: var(--color-amber);
+  border-radius: 8px;
+  text-decoration: none;
 }
 
 .page-lead :deep(a) {

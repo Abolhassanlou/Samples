@@ -1,11 +1,13 @@
 <script setup>
 import { ref, onMounted, computed, nextTick, watch } from 'vue'
+import { useRoute } from 'vue-router'
 import AppShell from '@/components/layout/AppShell.vue'
 import { useAuthStore } from '@/stores/auth'
 import { fetchConversations, fetchMessages, sendMessage, sendBroadcast } from '@/api/chats'
 import { fetchWorkers, fetchBranches, fetchQualifications } from '@/api/workers'
 
 const auth = useAuthStore()
+const route = useRoute()
 
 const conversations = ref([])
 const loading = ref(true)
@@ -56,7 +58,26 @@ async function loadConversations() {
   }
 }
 
-onMounted(loadConversations)
+// /chat?open=<id> (the "Open team chat" link on an event's Teams) goes straight to that
+// conversation — even one nobody has written in yet, which the inbox list leaves out.
+async function openById(id) {
+  let found = conversations.value.find((c) => c.id === id)
+  if (!found) {
+    try {
+      found = (await fetchConversations(false)).find((c) => c.id === id)
+      if (found) conversations.value = [found, ...conversations.value]
+    } catch {
+      /* the list is still usable */
+    }
+  }
+  if (found) await openConversation(found)
+}
+
+onMounted(async () => {
+  await loadConversations()
+  const wanted = Number(route.query.open)
+  if (wanted) await openById(wanted)
+})
 
 function conversationTitle(conversation) {
   if (conversation.title) return conversation.title

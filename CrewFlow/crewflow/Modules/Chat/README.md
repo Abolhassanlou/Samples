@@ -98,3 +98,13 @@ Dispatcher: POST /chats/broadcast { user_ids: [2,3,4], message: "Reminder: 8am s
 Worker 2 replies in their own thread with the dispatcher — workers 3 and 4 never see it.
 Dispatcher: GET /chats/broadcasts/{id} -> sees worker 2 marked has_replied: true, 3 and 4 still false
 ```
+
+## Group chat per Event team
+
+Mirrors the per-Event chat above, one level down. `EventTeamMemberObserver` (registered in `ChatServiceProvider`, Shift knows nothing about it) reacts to Shift's `EventTeamMember`:
+
+- First member joins a team → a `group` conversation is created, titled `"{Event} · {Team} · {d Mon}"`, linked by `chat_conversations.event_team_id` (and the id is written back to `event_teams.chat_conversation_id` so the worker portal can open it). The dispatcher who set the team up is added too.
+- Every member joins/leaves the conversation with the team. History stays for the others.
+- Renaming a team (or moving its day) retitles the chat; deleting a team deletes its chat (`EventTeamObserver`).
+
+Team conversations have **no `event_id`** on purpose, so `AssignmentObserver`'s event-wide chat lookup never mistakes one for it. Needs Shift's `event_teams` table (Shift's migration is earlier by name); run `php artisan tenants:migrate`.

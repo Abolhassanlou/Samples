@@ -2,11 +2,18 @@
 import { ref, onMounted, computed } from 'vue'
 import AppShell from '@/components/layout/AppShell.vue'
 import MyShiftDetailSheet from '@/components/MyShiftDetailSheet.vue'
+import AvailableShiftSheet from '@/components/AvailableShiftSheet.vue'
+import EventCard from '@/components/EventCard.vue'
+import EventGroupSheet from '@/components/EventGroupSheet.vue'
+import MyEventBlock from '@/components/MyEventBlock.vue'
+import { groupByEvent } from '@/utils/eventGroups'
+import { formatDateRange, rateLabel } from '@/utils/shiftFormat'
 import {
   fetchShifts,
   fetchMyInterests,
   fetchMyAssignments,
   expressInterest,
+  confirmAssignment,
 } from '@/api/shifts'
 
 const shifts = ref([])
@@ -29,8 +36,44 @@ const selectedMyShift = ref(null)
 // sheet doesn't need to know about.
 const selectedAvailableShift = ref(null)
 
-async function loadAll() {
-  loading.value = true
+// Confirming a day straight from "My shifts" (no need to open it first).
+const confirmError = ref('')
+
+async function handleConfirm(item) {
+  busyKey.value = `confirm-${item.id}`
+  confirmError.value = ''
+  try {
+    await confirmAssignment(item.id)
+    await loadAll(true)
+  } catch (error) {
+    confirmError.value = error.response?.data?.message || 'Could not confirm. Please try again.'
+  } finally {
+    busyKey.value = null
+  }
+}
+
+async function handleConfirmAll(items, eventId) {
+  busyKey.value = `confirm-all-${eventId}`
+  confirmError.value = ''
+  let failed = 0
+  for (const item of items) {
+    try {
+      await confirmAssignment(item.id)
+    } catch {
+      failed += 1
+    }
+  }
+  try {
+    await loadAll(true)
+  } finally {
+    if (failed) confirmError.value = `${failed} of ${items.length} days could not be confirmed. Please try again.`
+    busyKey.value = null
+  }
+}
+
+// quiet = refresh the lists without the page flashing "Loading…" (after a confirm).
+async function loadAll(quiet = false) {
+  if (quiet !== true) loading.value = true
   actionError.value = ''
   try {
     const [s, interests, assignments] = await Promise.all([
@@ -48,7 +91,7 @@ async function loadAll() {
   }
 }
 
-onMounted(loadAll)
+onMounted(() => loadAll())
 
 // A shift the worker already has an interest or assignment on (for any
 // position, or the shift as a whole) shouldn't also show up as
@@ -75,23 +118,20 @@ const myShifts = computed(() => {
   })
 })
 
-function formatDateRange(shift) {
-  if (!shift?.starts_at) return ''
-  const start = new Date(shift.starts_at)
-  const end = shift.ends_at ? new Date(shift.ends_at) : null
-  const dateFmt = { month: 'short', day: 'numeric' }
-  const timeFmt = { hour: '2-digit', minute: '2-digit' }
-  const datePart = start.toLocaleDateString(undefined, dateFmt)
-  const startTime = start.toLocaleTimeString(undefined, timeFmt)
-  const endTime = end ? end.toLocaleTimeString(undefined, timeFmt) : ''
-  return endTime ? `${datePart}, ${startTime} – ${endTime}` : `${datePart}, ${startTime}`
-}
+// Shifts of an event show as ONE card for the event; a shift without an event stays a card
+// of its own (spread into the same list so the template reads it like before).
+const flat = (g) => (g.type === 'single' ? { ...g.entry, type: 'single', key: g.key } : g)
+const availableItems = computed(() => groupByEvent(availableShifts.value).map(flat))
+const myItems = computed(() => groupByEvent(myShifts.value, (i) => i.shift).map(flat))
 
-function rateLabel(shift) {
-  if (shift.rate_type === 'hourly' && shift.hourly_rate) return `€${shift.hourly_rate}/hr`
-  if (shift.rate_type === 'fixed' && shift.fixed_amount) return `€${shift.fixed_amount} fixed`
-  return ''
-}
+// The event card that is open, looked up again from the live lists so the sheet stays
+// right after an interest is expressed or a shift is confirmed.
+const openEvent = ref(null) // { mode: 'available' | 'mine', key }
+const openGroup = computed(() => {
+  if (!openEvent.value) return null
+  const list = openEvent.value.mode === 'mine' ? myItems.value : availableItems.value
+  return list.find((g) => g.key === openEvent.value.key && g.type === 'event') || null
+})
 
 function statusLabel(item) {
   if (item.kind === 'assignment') {
@@ -105,6 +145,32 @@ function statusClass(item) {
     return item.status === 'confirmed' ? 'status-badge--confirmed' : 'status-badge--pending'
   }
   return item.status === 'waitlisted' ? 'status-badge--waitlisted' : 'status-badge--pending'
+}
+
+/** One tap for every plain shift of an event (those with roles are chosen one by one). */
+async function handleInterestAll(eventShifts, eventId) {
+  busyKey.value = `all-${eventId}`
+  actionError.value = ''
+  let failed = 0
+  let firstMessage = ''
+
+  for (const shift of eventShifts) {
+    try {
+      await expressInterest(shift.id, null)
+    } catch (error) {
+      failed += 1
+      firstMessage ||= error.response?.data?.message || ''
+    }
+  }
+
+  try {
+    await loadAll()
+  } finally {
+    if (failed > 0) {
+      actionError.value = `${failed} of ${eventShifts.length} could not be applied for${firstMessage ? ` — ${firstMessage}` : '.'}`
+    }
+    busyKey.value = null
+  }
 }
 
 async function handleExpressInterest(shift, positionId = null) {
@@ -135,10 +201,19 @@ async function handleExpressInterest(shift, positionId = null) {
     <template v-else>
       <section class="section">
         <h2 class="section-title">My shifts</h2>
+        <p v-if="confirmError" class="error-banner error-banner--inline" role="alert">{{ confirmError }}</p>
         <div v-if="myShifts.length > 0" class="shift-list">
+          <template v-for="item in myItems" :key="item.key">
+          <MyEventBlock
+            v-if="item.type === 'event'"
+            :group="item"
+            :busy-key="busyKey"
+            @open-item="selectedMyShift = $event"
+            @confirm="handleConfirm"
+            @confirm-all="handleConfirmAll"
+          />
           <button
-            v-for="item in myShifts"
-            :key="`${item.kind}-${item.id}`"
+            v-else
             class="shift-card"
             :class="{ 'shift-card--changed': item.change_note }"
             @click="selectedMyShift = item"
@@ -156,6 +231,7 @@ async function handleExpressInterest(shift, positionId = null) {
             </p>
             <span class="tap-hint">Tap for full details</span>
           </button>
+          </template>
         </div>
         <p v-else class="empty-note">Nothing yet — express interest in a shift below.</p>
       </section>
@@ -163,7 +239,14 @@ async function handleExpressInterest(shift, positionId = null) {
       <section class="section">
         <h2 class="section-title">Available shifts</h2>
         <div v-if="availableShifts.length > 0" class="shift-list">
-          <div v-for="shift in availableShifts" :key="shift.id" class="shift-card shift-card--available">
+          <template v-for="shift in availableItems" :key="shift.key ?? shift.id">
+          <EventCard
+            v-if="shift.type === 'event'"
+            :group="shift"
+            mode="available"
+            @open="openEvent = { mode: 'available', key: $event.key }"
+          />
+          <div v-else class="shift-card shift-card--available">
             <button class="shift-card-tap" @click="selectedAvailableShift = shift">
               <div class="shift-card-top">
                 <span class="shift-title">{{ shift.title }}</span>
@@ -203,81 +286,39 @@ async function handleExpressInterest(shift, positionId = null) {
               </button>
             </div>
           </div>
+          </template>
         </div>
         <p v-else class="empty-note">No shifts available right now — check back later.</p>
       </section>
     </template>
 
+    <!-- An event opened from its card: its days and groups. -->
+    <EventGroupSheet
+      :group="openGroup"
+      :mode="openEvent?.mode || 'available'"
+      :busy-key="busyKey"
+      :error="actionError"
+      @close="openEvent = null"
+      @interest="handleExpressInterest"
+      @interest-all="handleInterestAll"
+      @open-item="selectedMyShift = $event"
+    />
+
     <MyShiftDetailSheet
       :item="selectedMyShift"
       @close="selectedMyShift = null"
-      @updated="loadAll"
+      @updated="loadAll(true)"
     />
 
-    <!-- Available-shift detail — its own, smaller overlay (express
-         interest only, no withdraw/confirm/cancel). -->
-    <div v-if="selectedAvailableShift" class="detail-overlay" @click.self="selectedAvailableShift = null">
-      <div class="detail-sheet">
-        <div class="detail-header">
-          <h2 class="detail-title">{{ selectedAvailableShift.title }}</h2>
-          <button class="detail-close" @click="selectedAvailableShift = null">✕</button>
-        </div>
-
-        <dl class="detail-list">
-          <div class="detail-row">
-            <dt>When</dt>
-            <dd>{{ formatDateRange(selectedAvailableShift) }}</dd>
-          </div>
-          <div v-if="selectedAvailableShift.location_address" class="detail-row">
-            <dt>Location</dt>
-            <dd>{{ selectedAvailableShift.location_address }}</dd>
-          </div>
-          <div v-if="rateLabel(selectedAvailableShift)" class="detail-row">
-            <dt>Rate</dt>
-            <dd>{{ rateLabel(selectedAvailableShift) }}</dd>
-          </div>
-          <div v-if="selectedAvailableShift.internal_contact_name" class="detail-row">
-            <dt>Contact</dt>
-            <dd>
-              {{ selectedAvailableShift.internal_contact_name }}
-              <span v-if="selectedAvailableShift.internal_contact_phone"> · {{ selectedAvailableShift.internal_contact_phone }}</span>
-            </dd>
-          </div>
-          <div v-if="selectedAvailableShift.description" class="detail-row detail-row--wide">
-            <dt>Description</dt>
-            <dd class="detail-description">{{ selectedAvailableShift.description }}</dd>
-          </div>
-        </dl>
-
-        <p v-if="actionError" class="error-banner error-banner--in-sheet" role="alert">{{ actionError }}</p>
-
-        <div class="detail-actions">
-          <template v-if="selectedAvailableShift.positions?.length > 0">
-            <div v-for="position in selectedAvailableShift.positions" :key="position.id" class="position-row">
-              <span class="position-name">
-                {{ position.role_name }}
-                <span class="position-count">({{ position.confirmed_count }}/{{ position.quantity_needed }})</span>
-              </span>
-              <button
-                class="interest-button"
-                :disabled="busyKey === `${selectedAvailableShift.id}-${position.id}`"
-                @click="handleExpressInterest(selectedAvailableShift, position.id)"
-              >
-                {{ busyKey === `${selectedAvailableShift.id}-${position.id}` ? 'Applying…' : 'Express interest' }}
-              </button>
-            </div>
-          </template>
-          <button
-            v-else
-            class="interest-button interest-button--full"
-            :disabled="busyKey === `${selectedAvailableShift.id}-none`"
-            @click="handleExpressInterest(selectedAvailableShift)"
-          >
-            {{ busyKey === `${selectedAvailableShift.id}-none` ? 'Applying…' : 'Express interest' }}
-          </button>
-        </div>
-      </div>
-    </div>
+    <!-- Available-shift detail — express interest only (no withdraw/confirm/
+         cancel). The same sheet the Calendar tab opens. -->
+    <AvailableShiftSheet
+      :shift="selectedAvailableShift"
+      :busy-key="busyKey"
+      :error="actionError"
+      @close="selectedAvailableShift = null"
+      @interest="handleExpressInterest"
+    />
   </AppShell>
 </template>
 
@@ -310,12 +351,12 @@ async function handleExpressInterest(shift, positionId = null) {
   font-size: 0.85rem;
 }
 
-.error-banner--in-sheet {
-  margin: 0 0 1rem;
-}
-
 .section {
   padding: 0.5rem 1.25rem 1.5rem;
+}
+
+.error-banner--inline {
+  margin: 0 0 0.75rem;
 }
 
 .section-title {
@@ -491,11 +532,6 @@ async function handleExpressInterest(shift, positionId = null) {
   white-space: nowrap;
 }
 
-.interest-button--full {
-  width: 100%;
-  padding: 0.65rem;
-}
-
 .interest-button:disabled {
   opacity: 0.6;
   cursor: not-allowed;
@@ -508,85 +544,4 @@ async function handleExpressInterest(shift, positionId = null) {
 }
 
 /* Available-shift detail overlay (smaller, no shared component) */
-.detail-overlay {
-  position: fixed;
-  inset: 0;
-  background: rgba(28, 37, 48, 0.5);
-  display: flex;
-  align-items: flex-end;
-  z-index: 30;
-}
-
-.detail-sheet {
-  width: 100%;
-  max-height: 85vh;
-  overflow-y: auto;
-  background: var(--color-paper);
-  border-radius: 16px 16px 0 0;
-  padding: 1.25rem 1.25rem calc(1.5rem + env(safe-area-inset-bottom));
-}
-
-.detail-header {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 0.75rem;
-  margin-bottom: 0.6rem;
-}
-
-.detail-title {
-  font-family: var(--font-display);
-  font-weight: 700;
-  font-size: 1.15rem;
-  margin: 0;
-  color: var(--color-ink);
-}
-
-.detail-close {
-  flex-shrink: 0;
-  width: 30px;
-  height: 30px;
-  border-radius: 50%;
-  border: none;
-  background: rgba(74, 90, 106, 0.12);
-  color: var(--color-slate);
-  font-size: 0.9rem;
-  cursor: pointer;
-}
-
-.detail-list {
-  margin: 1rem 0;
-  display: flex;
-  flex-direction: column;
-  gap: 0.7rem;
-}
-
-.detail-row dt {
-  font-size: 0.72rem;
-  font-weight: 700;
-  text-transform: uppercase;
-  letter-spacing: 0.03em;
-  color: var(--color-slate);
-  margin: 0 0 0.2rem;
-}
-
-.detail-row dd {
-  font-size: 0.88rem;
-  color: var(--color-ink);
-  margin: 0;
-}
-
-.detail-description {
-  white-space: pre-wrap;
-  line-height: 1.5;
-}
-
-.detail-actions {
-  margin-top: 1.25rem;
-  padding-top: 1rem;
-  border-top: 1px solid var(--color-line);
-  display: flex;
-  flex-direction: column;
-  gap: 0.6rem;
-}
 </style>

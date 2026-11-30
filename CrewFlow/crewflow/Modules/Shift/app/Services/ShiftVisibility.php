@@ -43,6 +43,13 @@ use Modules\Shift\Models\Shift;
  *      positions were added) are ignored — define requirements
  *      per-position instead.
  *
+ * Before any of that, a shift that belongs to an Event follows the event's
+ * `visibility` — see scopeFor(): draft is hidden, private is shown (all of its
+ * shifts) only to a worker assigned to one of them, public goes on to these rules.
+ *
+ * A third, independent condition: a shift with `staffing_mode = assign` is
+ * only visible to a worker who has an active assignment on it (see Shift).
+ *
  * Failing either check means the shift is hidden entirely — never shown
  * disabled/greyed out, per this project's explicit design choice. This
  * only applies under `strict`; `override`/`warn` are opt-in exceptions
@@ -63,9 +70,43 @@ class ShiftVisibility
 
         $accessibleEventIds = EventWorkerAccess::where('worker_id', $worker->id)->pluck('event_id');
 
-        $heldQualificationIds = WorkerQualification::where('worker_id', $worker->id)->pluck('qualification_id');
+        // Only qualifications still valid today count.
+        $heldQualificationIds = WorkerQualification::where('worker_id', $worker->id)->validOn()->pluck('qualification_id');
 
+        // A shift of an event follows the event's visibility first:
+        //   draft   — hidden from every worker, whatever else is true;
+        //   public  — the normal rules below, like a shift with no event;
+        //   private — every shift of it, but only for a worker who is assigned to
+        //             one of its shifts (waiting to confirm, or confirmed). The
+        //             branch / qualification / staffing rules don't apply — the
+        //             admin chose this person.
+        return $query->where(function (Builder $outer) use ($worker, $homeBranchId, $accessibleEventIds, $heldQualificationIds) {
+            $outer->where(function (Builder $open) use ($worker, $homeBranchId, $accessibleEventIds, $heldQualificationIds) {
+                $open->where(fn (Builder $e) => $e->whereNull('event_id')
+                    ->orWhereHas('event', fn (Builder $ev) => $ev->where('visibility', 'public')));
+
+                self::applyRules($open, $worker, $homeBranchId, $accessibleEventIds, $heldQualificationIds);
+            })->orWhereHas('event', fn (Builder $ev) => $ev
+                ->where('visibility', 'private')
+                ->whereHas('shifts', fn (Builder $s) => $s->whereHas('assignments', fn (Builder $a) => $a
+                    ->where('worker_id', $worker->id)
+                    ->whereIn('status', ['pending_worker_confirmation', 'confirmed']))));
+        });
+    }
+
+    /** The branch / qualification / staffing rules described above, for a shift a worker may see at all. */
+    private static function applyRules(Builder $query, User $worker, $homeBranchId, $accessibleEventIds, $heldQualificationIds): Builder
+    {
         return $query
+            // A shift the dispatcher fills by hand (`staffing_mode = assign`) is
+            // never offered to workers — it only shows for someone it has been
+            // assigned to (waiting for their confirmation, or confirmed).
+            ->where(function (Builder $q) use ($worker) {
+                $q->where('staffing_mode', 'open')
+                    ->orWhereHas('assignments', fn (Builder $a) => $a
+                        ->where('worker_id', $worker->id)
+                        ->whereIn('status', ['pending_worker_confirmation', 'confirmed']));
+            })
             ->where(function (Builder $q) use ($homeBranchId, $accessibleEventIds) {
                 $q->where('branch_id', $homeBranchId);
 
@@ -111,7 +152,8 @@ class ShiftVisibility
      */
     public static function workerQualifies(Shift $shift, int $workerId): bool
     {
-        $heldQualificationIds = WorkerQualification::where('worker_id', $workerId)->pluck('qualification_id');
+        // Judged on the day the shift starts: a licence that lapses before then doesn't count.
+        $heldQualificationIds = WorkerQualification::where('worker_id', $workerId)->validOn($shift->starts_at)->pluck('qualification_id');
 
         $positions = $shift->positions()->with('requiredQualifications')->get();
 

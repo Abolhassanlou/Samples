@@ -45,6 +45,8 @@ Route::middleware('auth:sanctum')->group(function () {
     // "self" needs to pass regardless of what permissions that user has.
     Route::get('users/{user}/worker', [WorkerController::class, 'show']);
     Route::get('users/{user}/qualifications', [WorkerQualificationController::class, 'index']);
+    // The worker declaring the qualifications they fill in themselves (or users.manage for them).
+    Route::put('users/{user}/qualifications', [WorkerQualificationController::class, 'selfDeclare']);
     Route::get('users/{user}/availability', [WorkerAvailabilityController::class, 'index']);
     Route::post('users/{user}/availability', [WorkerAvailabilityController::class, 'sync']);
     Route::post('users/{user}/availability/weeks', [WorkerAvailabilityController::class, 'syncWeeks']);
@@ -74,6 +76,8 @@ Route::middleware('auth:sanctum')->group(function () {
     });
     Route::middleware('permission:qualifications.manage')->group(function () {
         Route::post('users/{user}/qualifications', [WorkerQualificationController::class, 'store']);
+        Route::put('users/{user}/qualifications/{workerQualification}', [WorkerQualificationController::class, 'update']);
+        Route::post('users/{user}/qualifications/{workerQualification}/verify', [WorkerQualificationController::class, 'verify']);
         Route::delete('users/{user}/qualifications/{workerQualification}', [WorkerQualificationController::class, 'destroy']);
     });
 
@@ -99,6 +103,10 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::post('custom-fields', [CustomFieldDefinitionController::class, 'store']);
         Route::put('custom-fields/{customField}', [CustomFieldDefinitionController::class, 'update']);
         Route::delete('custom-fields/{customField}', [CustomFieldDefinitionController::class, 'destroy']);
+
+        // Hide/show the built-in document types — one by key, or a whole category.
+        Route::put('documents/types', [WorkerDocumentController::class, 'setFixedTypesActive']);
+        Route::put('documents/types/{key}', [WorkerDocumentController::class, 'setFixedTypesActive']);
 
         Route::post('custom-document-types', [CustomDocumentTypeController::class, 'store']);
         Route::put('custom-document-types/{documentType}', [CustomDocumentTypeController::class, 'update']);

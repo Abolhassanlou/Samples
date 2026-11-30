@@ -13,10 +13,15 @@ export function fetchWorkers(filters = {}) {
   if (filters.date) params.date = filters.date
   if (filters.time) params.time = filters.time
   if (filters.workAuthorizationStatus) params.work_authorization_status = filters.workAuthorizationStatus
+  if (filters.workAuthorizationChanged) params.work_authorization_changed = 1
 
   return client.get('workers', { params }).then((r) => r.data.data)
 }
 
+/**
+ * The qualification catalog — still read by the Shifts, Chat and Workers filters
+ * and a shift position's requirements, even though it is no longer edited in the UI.
+ */
 export function fetchQualifications() {
   return client.get('qualifications').then((r) => r.data.data)
 }
@@ -144,12 +149,36 @@ export function updateContract(userId, contractId, payload) {
   return client.put(`users/${userId}/contracts/${contractId}`, payload).then((r) => r.data.data)
 }
 
-// --- Qualifications / availability (unchanged endpoints) ---
+// --- Availability ---
 
-export function grantQualification(userId, qualificationId) {
-  return client
-    .post(`users/${userId}/qualifications`, { qualification_id: qualificationId })
-    .then((r) => r.data.data)
+/**
+ * A worker's dated availability rows in an inclusive date range —
+ * { date: 'YYYY-MM-DD', day_of_week, start_time, end_time }. What the
+ * Workers list's one-week popup loads for the week on screen.
+ */
+export function fetchAvailabilityRange(userId, from, to) {
+  return client.get(`users/${userId}/availability`, { params: { from, to } }).then((r) => r.data.data)
+}
+
+/**
+ * The standing WEEKLY template rows (date: null) — "every Tuesday
+ * 16:00–18:00". Counted as availability alongside the dated rows.
+ */
+export function fetchWeeklyTemplate(userId) {
+  return client.get(`users/${userId}/availability`).then((r) => r.data.data)
+}
+
+/** The qualifications a worker holds — { qualification_id, qualification_name, … }. */
+export function fetchWorkerQualifications(userId) {
+  return client.get(`users/${userId}/qualifications`).then((r) => r.data.data)
+}
+
+/**
+ * The hours a worker is already booked into a shift in a date range —
+ * { date, start_time, end_time, label } (label = the shift's title).
+ */
+export function fetchReservedTimes(userId, from, to) {
+  return client.get(`users/${userId}/availability/reserved`, { params: { from, to } }).then((r) => r.data.data)
 }
 
 export function syncAvailability(userId, slots) {

@@ -18,6 +18,19 @@ class WorkerQualificationResource extends JsonResource
             'supporting_document_id' => $this->supporting_document_id,
             'granted_by' => $this->granted_by,
             'granted_at' => $this->granted_at,
+            'valid_until' => $this->valid_until?->toDateString(),
+            'is_expired' => $this->hasLapsed(),
+            // A worker's own claim an admin hasn't verified — doesn't count for shifts yet.
+            'awaiting_verification' => $this->awaitsVerification(),
+            'is_verified' => (bool) $this->is_verified,
+            'verified_at' => $this->verified_at,
+            'verified_by_name' => $this->whenLoaded('verifiedBy', fn () => $this->verifiedBy?->name),
+            'note' => $this->note,
+            'granted_by_name' => $this->whenLoaded('grantedBy', fn () => $this->grantedBy?->name),
+            'category' => $this->whenLoaded('qualification', fn () => $this->qualification->category),
+            'requires_expiry' => $this->whenLoaded('qualification', fn () => (bool) $this->qualification->requires_expiry),
+            'filled_by' => $this->whenLoaded('qualification', fn () => $this->qualification->filled_by),
+            'visible_to_worker' => $this->whenLoaded('qualification', fn () => (bool) $this->qualification->visible_to_worker),
         ];
     }
 }

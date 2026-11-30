@@ -14,6 +14,7 @@ class ChatConversationResource extends JsonResource
             'type' => $this->type,
             'title' => $this->title,
             'event_id' => $this->event_id,
+            'event_team_id' => $this->event_team_id,
             'participants' => $this->whenLoaded('participants', fn () => $this->participants->map(fn ($p) => [
                 'id' => $p->id,
                 'name' => $p->name,

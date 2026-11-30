@@ -9,6 +9,7 @@ use Modules\Core\Traits\ApiResponse;
 use Modules\Shift\Http\Requests\ShiftRequest;
 use Modules\Shift\Http\Resources\ShiftResource;
 use Modules\Shift\Models\Shift;
+use Modules\Shift\Services\ShiftNotifier;
 use Modules\Shift\Services\ShiftVisibility;
 
 /**
@@ -28,10 +29,12 @@ class ShiftController extends Controller
     public function index(Request $request)
     {
         $query = Shift::with([
+            'event',
+            'role',
             'positions.role',
             'positions.requiredQualifications.qualification',
             'confirmedAssignments.worker',
-        ])->orderByDesc('starts_at');
+        ])->withCount('pendingInterests as applicants_count')->orderByDesc('starts_at');
 
         if (! $request->user()->can('shifts.dispatch')) {
             $query = ShiftVisibility::scopeFor($query, $request->user());
@@ -43,7 +46,7 @@ class ShiftController extends Controller
             // quantity_needed > 1 still leaving room. A dispatcher/admin
             // still sees every status (they need to manage shifts
             // regardless of where they're at).
-            $query->whereIn('status', ['open', 'partially_filled']);
+            $query->whereIn('status', ['open', 'awaiting_confirmation', 'partially_filled']);
         }
 
         return $this->success(ShiftResource::collection($query->get()));
@@ -59,6 +62,7 @@ class ShiftController extends Controller
             'quantity_needed' => $request->validated('quantity_needed', 1),
             'rate_type' => $request->validated('rate_type', 'hourly'),
             'qualification_policy' => $request->validated('qualification_policy', 'strict'),
+            'staffing_mode' => $request->validated('staffing_mode', 'open'),
         ]);
 
         return $this->success(new ShiftResource($shift), 'Shift created', 201);
@@ -75,18 +79,32 @@ class ShiftController extends Controller
             abort_unless($visible, 404);
         }
 
-        return $this->success(new ShiftResource($shift->load(['positions.role', 'positions.requiredQualifications.qualification', 'confirmedAssignments.worker'])));
+        return $this->success(new ShiftResource($shift->load(['event', 'positions.role', 'positions.requiredQualifications.qualification', 'confirmedAssignments.worker'])));
     }
 
     public function update(ShiftRequest $request, Shift $shift)
     {
-        $data = $request->validated();
+        $this->applyChanges($shift, $request->validated());
 
+        return $this->success(new ShiftResource($shift), 'Shift updated');
+    }
+
+    /**
+     * Everything an edit of a shift does — the update itself, resetting confirmations
+     * when time or place moved, re-syncing the staffing status and telling the workers.
+     * Public because an event edits its shifts through exactly the same path
+     * (EventController), so a moved location or a cancelled event behaves like the
+     * same change made shift by shift.
+     */
+    public function applyChanges(Shift $shift, array $data): Shift
+    {
         // Captured BEFORE $shift->update() overwrites them — needed to
         // build a human-readable diff afterward.
         $oldStartsAt = $shift->starts_at;
         $oldEndsAt = $shift->ends_at;
         $oldLocation = $shift->location_address;
+        $oldStatus = $shift->status;
+        $changeNote = null;
 
         // Date fields need real datetime comparison, not string
         // comparison — the incoming value ("2026-09-15T20:00" from an
@@ -125,12 +143,41 @@ class ShiftController extends Controller
                 ->where('status', 'confirmed')
                 ->update(['status' => 'pending_worker_confirmation', 'confirmed_at' => null, 'change_note' => $changeNote]);
 
-            if ($shift->status === 'filled') {
-                $shift->update(['status' => 'partially_filled']);
-            }
         }
 
-        return $this->success(new ShiftResource($shift), 'Shift updated');
+        // "Enable" after "Disable", a time change that reset confirmations, a
+        // headcount edit — whatever happened, the staffing status follows
+        // the live assignments (no-op for in-progress/completed/cancelled).
+        $shift->refresh()->syncStatus();
+
+        $this->notifyWorkers($shift, $oldStatus, $timeChanged || $locationChanged, $changeNote, $timeChanged);
+
+        return $shift;
+    }
+
+    /**
+     * Tell the assigned workers what just happened to their shift: it was
+     * cancelled, or its time/place changed (and any reminder already sent is
+     * forgotten so the reminders fire again for the new time).
+     */
+    private function notifyWorkers(Shift $shift, string $oldStatus, bool $detailsChanged, ?string $changeNote, bool $timeChanged): void
+    {
+        $notifier = app(ShiftNotifier::class);
+        $cancelledNow = $oldStatus !== 'cancelled' && $shift->status === 'cancelled';
+
+        if (! $cancelledNow && ! $detailsChanged) {
+            return;
+        }
+
+        $assignments = $notifier->activeAssignments($shift)->each->setRelation('shift', $shift);
+
+        if ($timeChanged) {
+            \Modules\Shift\Models\ShiftReminder::whereIn('assignment_id', $assignments->pluck('id'))->delete();
+        }
+
+        foreach ($assignments as $assignment) {
+            $cancelledNow ? $notifier->cancelled($assignment) : $notifier->changed($assignment, $changeNote);
+        }
     }
 
     private function buildChangeNote(bool $timeChanged, bool $locationChanged, $oldStart, $oldEnd, $newStart, $newEnd, ?string $oldLocation, ?string $newLocation): string
@@ -163,7 +210,16 @@ class ShiftController extends Controller
      */
     public function destroy(Shift $shift)
     {
+        // Who to tell has to be read before the cascade removes the rows. A
+        // shift that was already cancelled or is over needs no more mail.
+        $notifier = app(ShiftNotifier::class);
+        $assignments = in_array($shift->status, ['cancelled', 'completed'], true) || $shift->ends_at->isPast()
+            ? collect()
+            : $notifier->activeAssignments($shift)->each->setRelation('shift', $shift);
+
         $shift->delete();
+
+        $assignments->each(fn ($assignment) => $notifier->deleted($assignment));
 
         return $this->success(null, 'Shift deleted');
     }

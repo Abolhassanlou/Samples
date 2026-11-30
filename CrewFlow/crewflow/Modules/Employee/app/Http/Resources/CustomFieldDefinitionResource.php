@@ -17,6 +17,8 @@ class CustomFieldDefinitionResource extends JsonResource
             'field_type' => $this->field_type,
             'options' => $this->options,
             'is_required' => $this->is_required,
+            'has_expiry' => (bool) $this->has_expiry,
+            'visible_to_worker' => (bool) $this->visible_to_worker,
             'sort_order' => $this->sort_order,
             'is_active' => $this->is_active,
         ];

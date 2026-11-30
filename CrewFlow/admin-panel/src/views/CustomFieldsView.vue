@@ -1,5 +1,5 @@
 <script setup>
-import { ref, onMounted, watch } from 'vue'
+import { ref, computed, onMounted, watch } from 'vue'
 import AppShell from '@/components/layout/AppShell.vue'
 import {
   fetchCustomFields,
@@ -7,15 +7,26 @@ import {
   updateCustomField,
   deleteCustomField,
   fetchFixedDocumentTypes,
+  setFixedDocumentTypeActive,
+  setFixedDocumentTypesActive,
   fetchCustomDocumentTypes,
   createCustomDocumentType,
   updateCustomDocumentType,
   deleteCustomDocumentType,
 } from '@/api/customFields'
 
+// Where on a worker's profile a question appears — stored as the question's
+// `category`. "Personal details", "Address" and "Bank details" show under the
+// matching built-in form; "Skills" is its own section.
+const SECTIONS = [
+  { key: 'personal_info', label: 'Personal details' },
+  { key: 'address', label: 'Address' },
+  { key: 'bank', label: 'Bank details' },
+  { key: 'skill', label: 'Skills' },
+]
+
 const TABS = [
-  { key: 'personal_info', label: 'Personal info questions', kind: 'field' },
-  { key: 'skill', label: 'Skill questions', kind: 'field' },
+  { key: 'questions', label: 'Questions', kind: 'field' },
   { key: 'personal', label: 'Personal document types', kind: 'document' },
   { key: 'work', label: 'Work document types', kind: 'document' },
 ]
@@ -31,6 +42,9 @@ const newKey = ref('')
 const newFieldType = ref('text')
 const newOptionsText = ref('')
 const newIsRequired = ref(false)
+const newHasExpiry = ref(false)
+const newVisible = ref(true)
+const newSection = ref(SECTIONS[0].key)
 const creating = ref(false)
 const createError = ref('')
 
@@ -40,6 +54,9 @@ const editLabel = ref('')
 const editFieldType = ref('text')
 const editOptionsText = ref('')
 const editIsRequired = ref(false)
+const editHasExpiry = ref(false)
+const editVisible = ref(true)
+const editSection = ref(SECTIONS[0].key)
 const saving = ref(false)
 const editError = ref('')
 
@@ -51,7 +68,7 @@ async function loadItems() {
   try {
     if (activeTab.value.kind === 'field') {
       fixedItems.value = []
-      items.value = await fetchCustomFields(activeTab.value.key)
+      items.value = await fetchCustomFields() // every section — they're grouped below
     } else {
       const [fixed, custom] = await Promise.all([
         fetchFixedDocumentTypes(activeTab.value.key),
@@ -69,6 +86,21 @@ async function loadItems() {
     loading.value = false
   }
 }
+
+// Questions listed under their section's heading, in profile order; a document
+// type list is one group with no heading. Anything with a section this page
+// doesn't know about still shows, under "Other", rather than vanishing.
+const groups = computed(() => {
+  if (activeTab.value.kind !== 'field') return [{ key: 'all', label: '', items: items.value }]
+
+  const known = SECTIONS.map((section) => ({
+    ...section,
+    items: items.value.filter((item) => item.category === section.key),
+  }))
+  const other = items.value.filter((item) => !SECTIONS.some((section) => section.key === item.category))
+
+  return [...known, { key: 'other', label: 'Other', items: other }].filter((group) => group.items.length > 0)
+})
 
 onMounted(loadItems)
 watch(activeTab, () => {
@@ -100,12 +132,14 @@ async function handleCreate() {
         : null
 
       await createCustomField({
-        category: activeTab.value.key,
+        category: newSection.value,
         key,
         label: newLabel.value.trim(),
         field_type: newFieldType.value,
         options,
         is_required: newIsRequired.value,
+        has_expiry: newHasExpiry.value,
+        visible_to_worker: newVisible.value,
       })
     } else {
       await createCustomDocumentType({
@@ -119,6 +153,8 @@ async function handleCreate() {
     newKey.value = ''
     newOptionsText.value = ''
     newIsRequired.value = false
+    newHasExpiry.value = false
+    newVisible.value = true
     await loadItems()
   } catch (error) {
     // Surfaced so a rejected create (e.g. a validation error) is
@@ -133,6 +169,33 @@ async function handleCreate() {
     creating.value = false
   }
 }
+
+// Built-in document types can't be edited, but a company can hide the ones it
+// doesn't use (and then add its own below). Failures are shown, not swallowed.
+const fixedError = ref('')
+
+async function toggleFixed(item) {
+  fixedError.value = ''
+  try {
+    await setFixedDocumentTypeActive(item.key, item.is_active === false)
+    await loadItems()
+  } catch (error) {
+    fixedError.value = error.response?.data?.message || 'Could not change this. Please try again.'
+  }
+}
+
+async function setAllFixed(isActive) {
+  fixedError.value = ''
+  try {
+    await setFixedDocumentTypesActive(activeTab.value.key, isActive)
+    await loadItems()
+  } catch (error) {
+    fixedError.value = error.response?.data?.message || 'Could not change these. Please try again.'
+  }
+}
+
+const allFixedHidden = computed(() => fixedItems.value.length > 0 && fixedItems.value.every((i) => i.is_active === false))
+const anyFixedHidden = computed(() => fixedItems.value.some((i) => i.is_active === false))
 
 async function toggleActive(item) {
   if (activeTab.value.kind === 'field') {
@@ -150,6 +213,9 @@ function startEdit(item) {
   editFieldType.value = item.field_type || 'text'
   editOptionsText.value = (item.options || []).join(', ')
   editIsRequired.value = !!item.is_required
+  editHasExpiry.value = !!item.has_expiry
+  editVisible.value = item.visible_to_worker !== false
+  editSection.value = SECTIONS.some((section) => section.key === item.category) ? item.category : SECTIONS[0].key
 }
 
 function cancelEdit() {
@@ -167,10 +233,13 @@ async function saveEdit(item) {
         : null
 
       await updateCustomField(item.id, {
+        category: editSection.value,
         label: editLabel.value.trim(),
         field_type: editFieldType.value,
         options,
         is_required: editIsRequired.value,
+        has_expiry: editHasExpiry.value,
+        visible_to_worker: editVisible.value,
       })
     } else {
       await updateCustomDocumentType(item.id, { label: editLabel.value.trim() })
@@ -217,7 +286,8 @@ async function handleDelete(item) {
   <AppShell>
     <h1 class="page-title">Custom fields</h1>
     <p class="page-lead">
-      Define the questions and document types workers see on their profile. For document
+      Define the questions and document types workers see on their profile. Each question
+      is shown in the section you pick — Personal details, Address, Bank details or Skills. For document
       types, every company also gets a built-in baseline (photo, passport, bank card, and
       more) shown below, read-only — this page is for what your company adds on top.
     </p>
@@ -240,25 +310,44 @@ async function handleDelete(item) {
 
       <template v-else>
         <template v-if="fixedItems.length > 0">
-          <h3 class="section-heading">Built in — every company gets these, can't be edited here</h3>
-          <div v-for="item in fixedItems" :key="item.key" class="item-row item-row--fixed">
+          <h3 class="section-heading">Built in — can't be edited, but you can hide the ones you don't use</h3>
+          <div class="fixed-actions">
+            <button class="toggle-button" :disabled="allFixedHidden" @click="setAllFixed(false)">Hide all</button>
+            <button class="toggle-button" :disabled="!anyFixedHidden" @click="setAllFixed(true)">Show all</button>
+            <span class="fixed-hint">Hidden types disappear from workers' lists and can't be uploaded. Files already uploaded stay.</span>
+          </div>
+          <p v-if="fixedError" class="create-error" role="alert">{{ fixedError }}</p>
+          <div
+            v-for="item in fixedItems"
+            :key="item.key"
+            class="item-row item-row--fixed"
+            :class="{ 'item-row--hidden': item.is_active === false }"
+          >
             <div>
               <span class="item-label">{{ item.label }}</span>
               <span class="item-key">{{ item.key }}</span>
             </div>
-            <span class="builtin-badge">Built in</span>
+            <div class="item-actions">
+              <span v-if="item.is_active === false" class="builtin-badge builtin-badge--hidden">Hidden from workers</span>
+              <span v-else class="builtin-badge">Built in</span>
+              <button class="toggle-button" @click="toggleFixed(item)">{{ item.is_active === false ? 'Show' : 'Hide' }}</button>
+            </div>
           </div>
 
           <h3 class="section-heading">Added by your company</h3>
         </template>
 
-        <div v-for="item in items" :key="item.id" class="item-row-wrapper">
+        <template v-for="group in groups" :key="group.key">
+        <h3 v-if="group.label" class="section-heading group-heading">{{ group.label }}</h3>
+        <div v-for="item in group.items" :key="item.id" class="item-row-wrapper">
           <div class="item-row">
             <div>
               <span class="item-label">{{ item.label }}</span>
               <span class="item-key">{{ item.key }}</span>
               <span v-if="activeTab.kind === 'field'" class="item-type">{{ item.field_type }}</span>
               <span v-if="item.is_required" class="required-badge">Required</span>
+              <span v-if="item.has_expiry" class="required-badge required-badge--expiry">Valid-until date</span>
+              <span v-if="item.visible_to_worker === false" class="required-badge required-badge--internal">Internal only</span>
             </div>
             <div class="item-actions">
               <button class="toggle-button" @click="toggleActive(item)">
@@ -276,6 +365,12 @@ async function handleDelete(item) {
               <label class="field">
                 <span class="field-label">Label</span>
                 <input v-model="editLabel" type="text" class="field-input" />
+              </label>
+              <label v-if="activeTab.kind === 'field'" class="field">
+                <span class="field-label">Shown in</span>
+                <select v-model="editSection" class="field-input">
+                  <option v-for="section in SECTIONS" :key="section.key" :value="section.key">{{ section.label }}</option>
+                </select>
               </label>
               <label v-if="activeTab.kind === 'field'" class="field">
                 <span class="field-label">Answer type</span>
@@ -303,6 +398,16 @@ async function handleDelete(item) {
               Required
             </label>
 
+            <label v-if="activeTab.kind === 'field'" class="required-checkbox">
+              <input type="checkbox" v-model="editVisible" />
+              Visible to the worker — untick for an <strong>internal</strong> question only your company sees and fills in
+            </label>
+
+            <label v-if="activeTab.kind === 'field'" class="required-checkbox">
+              <input type="checkbox" v-model="editHasExpiry" />
+              Ask for a "valid until" date — for something that lapses, like a driving licence
+            </label>
+
             <p v-if="editError" class="create-error" role="alert">{{ editError }}</p>
 
             <button class="create-button" :disabled="!editLabel.trim() || saving" @click="saveEdit(item)">
@@ -310,6 +415,7 @@ async function handleDelete(item) {
             </button>
           </div>
         </div>
+        </template>
         <p v-if="items.length === 0" class="empty-note">Nothing added yet.</p>
 
         <div class="new-item-form">
@@ -322,6 +428,12 @@ async function handleDelete(item) {
             <label class="field">
               <span class="field-label">Key (optional — auto-generated from label)</span>
               <input v-model="newKey" type="text" class="field-input" placeholder="shoe_size" />
+            </label>
+            <label v-if="activeTab.kind === 'field'" class="field">
+              <span class="field-label">Shown in</span>
+              <select v-model="newSection" class="field-input">
+                <option v-for="section in SECTIONS" :key="section.key" :value="section.key">{{ section.label }}</option>
+              </select>
             </label>
             <label v-if="activeTab.kind === 'field'" class="field">
               <span class="field-label">Answer type</span>
@@ -347,6 +459,16 @@ async function handleDelete(item) {
           <label v-if="activeTab.kind === 'field'" class="required-checkbox">
             <input type="checkbox" v-model="newIsRequired" />
             Required
+          </label>
+
+          <label v-if="activeTab.kind === 'field'" class="required-checkbox">
+            <input type="checkbox" v-model="newVisible" />
+            Visible to the worker — untick for an <strong>internal</strong> question only your company sees and fills in
+          </label>
+
+          <label v-if="activeTab.kind === 'field'" class="required-checkbox">
+            <input type="checkbox" v-model="newHasExpiry" />
+            Ask for a "valid until" date — for something that lapses, like a driving licence
           </label>
 
           <p v-if="createError" class="create-error" role="alert">{{ createError }}</p>
@@ -479,6 +601,34 @@ async function handleDelete(item) {
   margin-right: 0.6rem;
 }
 
+.fixed-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  margin-bottom: 0.5rem;
+}
+
+.fixed-actions .toggle-button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.fixed-hint {
+  font-size: 0.78rem;
+  color: var(--color-slate);
+}
+
+.item-row--hidden .item-label,
+.item-row--hidden .item-key {
+  opacity: 0.5;
+}
+
+.builtin-badge.builtin-badge--hidden {
+  color: var(--color-amber-dark);
+  border-color: var(--color-amber);
+}
+
 .item-type {
   font-size: 0.72rem;
   font-weight: 600;
@@ -487,6 +637,22 @@ async function handleDelete(item) {
   padding: 0.1rem 0.5rem;
   border-radius: 999px;
   margin-right: 0.6rem;
+}
+
+.required-badge.required-badge--internal {
+  background: rgba(181, 83, 63, 0.1);
+  color: var(--color-danger);
+  padding: 0.1rem 0.5rem;
+  border-radius: 999px;
+  margin-left: 0.5rem;
+}
+
+.required-badge.required-badge--expiry {
+  background: rgba(224, 151, 58, 0.18);
+  color: var(--color-amber-dark);
+  padding: 0.1rem 0.5rem;
+  border-radius: 999px;
+  margin-left: 0.5rem;
 }
 
 .required-badge {

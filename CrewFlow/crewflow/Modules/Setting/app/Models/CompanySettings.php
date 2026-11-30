@@ -23,6 +23,7 @@ class CompanySettings extends Model
         'warning_hour_threshold',
         'warning_income_threshold',
         'gps_checkin_required',
+        'team_chat_retention_days',
     ];
 
     protected function casts(): array
@@ -31,6 +32,7 @@ class CompanySettings extends Model
             'warning_hour_threshold' => 'integer',
             'warning_income_threshold' => 'decimal:2',
             'gps_checkin_required' => 'boolean',
+            'team_chat_retention_days' => 'integer',
         ];
     }
 

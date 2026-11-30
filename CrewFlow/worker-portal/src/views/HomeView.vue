@@ -12,6 +12,7 @@ import {
   organizeMyShifts,
   relativeDayLabel,
   expiryNotice,
+  reviewNotice,
   needsAvailabilityNudge,
   isInProgress,
   formatTimeRange,
@@ -76,26 +77,44 @@ const nextShift = computed(() => organized.value.next)
 const happeningNow = computed(() => !!nextShift.value && isInProgress(nextShift.value.shift, now.value))
 
 const notice = computed(() => expiryNotice(worker.value, now.value))
+
+// One notice about their own document, most urgent first: a date problem
+// outranks "waiting for an admin" (which a date problem would only repeat).
+// `tone` picks the colour: danger for an expired document, warn otherwise.
 const noticeText = computed(() => {
   const n = notice.value
-  if (!n) return null
-  const date = n.expiry.toLocaleDateString(undefined, { day: 'numeric', month: 'long', year: 'numeric' })
-  if (n.level === 'expired') {
+  if (n) {
+    const date = n.expiry.toLocaleDateString(undefined, { day: 'numeric', month: 'long', year: 'numeric' })
+    if (n.level === 'expired') {
+      return {
+        tone: 'danger',
+        title: `Your ${n.noun} has expired`,
+        body: `It ran out on ${date}. You can't be assigned to shifts while it's expired — add the new date in your profile and an admin will confirm it.`,
+      }
+    }
+    if (n.level === 'today') {
+      return {
+        tone: 'warn',
+        title: `Your ${n.noun} expires today`,
+        body: 'Renew it, then add the new date in your profile so an admin can confirm it and you keep getting shifts.',
+      }
+    }
     return {
-      title: `Your ${n.noun} has expired`,
-      body: `It ran out on ${date}. You can't be assigned to shifts while it's expired — add the new date in your profile and an admin will confirm it.`,
+      tone: 'warn',
+      title: `Your ${n.noun} expires in ${n.daysLeft} day${n.daysLeft === 1 ? '' : 's'}`,
+      body: `It runs out on ${date}. Renew it, then add the new date in your profile so an admin can confirm it and you keep getting shifts.`,
     }
   }
-  if (n.level === 'today') {
+
+  const review = reviewNotice(worker.value)
+  if (review) {
     return {
-      title: `Your ${n.noun} expires today`,
-      body: 'Renew it, then add the new date in your profile so an admin can confirm it and you keep getting shifts.',
+      tone: 'warn',
+      title: `Your ${review.noun} details are waiting for admin confirmation`,
+      body: "Until an admin has confirmed them you can't be assigned to shifts. Check that the document itself is uploaded in your profile.",
     }
   }
-  return {
-    title: `Your ${n.noun} expires in ${n.daysLeft} day${n.daysLeft === 1 ? '' : 's'}`,
-    body: `It runs out on ${date}. Renew it, then add the new date in your profile so an admin can confirm it and you keep getting shifts.`,
-  }
+  return null
 })
 
 const availabilityNudge = computed(() => needsAvailabilityNudge(datedAvailability.value, weeklyTemplate.value))
@@ -126,7 +145,7 @@ const dayOf = (shift) => relativeDayLabel(new Date(shift.starts_at), now.value)
         </p>
 
         <!-- Their own document: first, because an expired one stops them being assigned at all. -->
-        <section v-if="noticeText" class="notice" :class="notice.level === 'soon' ? 'notice--warn' : 'notice--danger'">
+        <section v-if="noticeText" class="notice" :class="`notice--${noticeText.tone}`">
           <h2 class="notice-title">{{ noticeText.title }}</h2>
           <p class="notice-body">{{ noticeText.body }}</p>
           <RouterLink to="/profile" class="notice-link">Open profile</RouterLink>

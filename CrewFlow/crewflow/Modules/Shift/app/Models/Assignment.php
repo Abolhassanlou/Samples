@@ -4,6 +4,7 @@ namespace Modules\Shift\Models;
 
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\HasMany;
 use Modules\Authentication\Models\User;
 
 /**
@@ -50,6 +51,11 @@ class Assignment extends Model
     public function position(): BelongsTo
     {
         return $this->belongsTo(ShiftPosition::class, 'shift_position_id');
+    }
+
+    public function reminders(): HasMany
+    {
+        return $this->hasMany(ShiftReminder::class);
     }
 
     public function worker(): BelongsTo

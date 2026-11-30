@@ -29,3 +29,12 @@ export function confirmAssignment(assignmentId) {
 export function requestCancellation(assignmentId) {
   return client.post(`assignments/${assignmentId}/cancellation-request`).then((r) => r.data.data)
 }
+
+/**
+ * The teams (a car, a crew …) the worker is in, upcoming only:
+ * [{ id, event_id, date, name, note, leader_name, is_leader, chat_conversation_id,
+ *    members: [{id, name}], event_title, location_address }]
+ */
+export function fetchMyTeams() {
+  return client.get('my-teams').then((r) => r.data.data)
+}

@@ -51,3 +51,19 @@ export function formatAnswer(field, answers) {
 export function visibleQuestions(fields, answers) {
   return fields.filter((f) => f.is_active || isAnswered(f, answers))
 }
+
+/**
+ * The "valid until" the worker gave with an answer, for a question that has
+ * one: { date: 'YYYY-MM-DD', expired: bool }, or null when there is none.
+ */
+export function validityFor(field, answers) {
+  const answer = answers.find((a) => a.custom_field_definition_id === field.id)
+  if (!field.has_expiry || !answer?.valid_until || !isAnswered(field, answers)) return null
+  return { date: answer.valid_until, expired: !!answer.is_expired }
+}
+
+/** 'YYYY-MM-DD' as a local date — never new Date('YYYY-MM-DD'), which reads as UTC. */
+export function formatDay(value) {
+  const [y, m, d] = value.slice(0, 10).split('-').map(Number)
+  return new Date(y, m - 1, d).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' })
+}

@@ -36,6 +36,8 @@ class WorkerResource extends JsonResource
             'work_authorization_status' => $this->work_authorization_status,
             'work_authorization_type' => $this->work_authorization_type,
             'work_authorization_expiry_date' => $this->work_authorization_expiry_date,
+            // null unless the worker changed a confirmed document and an admin hasn't decided yet
+            'work_authorization_change' => $this->work_authorization_change,
             'created_at' => $this->created_at,
             'updated_at' => $this->updated_at,
         ];

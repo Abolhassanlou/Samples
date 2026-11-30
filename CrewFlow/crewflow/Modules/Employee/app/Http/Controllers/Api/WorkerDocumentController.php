@@ -10,7 +10,9 @@ use Modules\Authentication\Models\User;
 use Modules\Core\Traits\ApiResponse;
 use Modules\Employee\Http\Resources\WorkerDocumentResource;
 use Modules\Employee\Models\CustomDocumentType;
+use Modules\Employee\Models\DisabledDocumentType;
 use Modules\Employee\Models\WorkerDocument;
+use Modules\Employee\Models\Qualification;
 use Modules\Employee\Models\WorkerQualification;
 
 /**
@@ -57,9 +59,16 @@ class WorkerDocumentController extends Controller
     private function allowedDocumentTypes(): array
     {
         return array_merge(
-            array_keys(self::FIXED_DOCUMENT_TYPES),
+            // A built-in type the company has hidden can't be uploaded any more.
+            array_values(array_diff(array_keys(self::FIXED_DOCUMENT_TYPES), $this->hiddenFixedKeys())),
             CustomDocumentType::where('is_active', true)->pluck('key')->all()
         );
+    }
+
+    /** Built-in type keys this company has hidden (see DisabledDocumentType). */
+    private function hiddenFixedKeys(): array
+    {
+        return DisabledDocumentType::pluck('key')->all();
     }
 
     /**
@@ -89,6 +98,8 @@ class WorkerDocumentController extends Controller
             'other' => 'Other',
         ];
 
+        $hidden = $this->hiddenFixedKeys();
+
         $types = collect(self::FIXED_DOCUMENT_TYPES)
             // NOTE: $request->string() returns a Stringable OBJECT, not
             // a plain string — comparing it with === against a plain
@@ -97,10 +108,56 @@ class WorkerDocumentController extends Controller
             // this list down to nothing whenever ?category= was passed.
             // $request->query() returns the raw string value instead.
             ->when($request->filled('category'), fn ($c) => $c->filter(fn ($cat) => $cat === $request->query('category')))
-            ->map(fn ($category, $key) => ['key' => $key, 'label' => $labels[$key], 'category' => $category])
+            ->map(fn ($category, $key) => [
+                'key' => $key,
+                'label' => $labels[$key],
+                'category' => $category,
+                'is_active' => ! in_array($key, $hidden, true),
+            ])
+            // Workers only see the types the company still asks for; someone who
+            // manages them (users.manage) gets the whole list, hidden ones flagged
+            // `is_active: false`, so they can switch them back on — and so a
+            // worker's older uploads of a hidden type still sort into a section.
+            ->when(! $request->user()->can('users.manage'), fn ($c) => $c->filter(fn ($t) => $t['is_active']))
             ->values();
 
         return $this->success($types);
+    }
+
+    /**
+     * Hide or show built-in document types for this company. With a `key`
+     * (PUT documents/types/{key}) it flips that one type; without
+     * (PUT documents/types, plus `category`) it flips every built-in type in
+     * that category at once — "hide all the personal ones, then add my own".
+     * users.manage only (see routes). Hiding never deletes anything: files
+     * already uploaded stay, and showing a type again restores it as it was.
+     */
+    public function setFixedTypesActive(Request $request, ?string $key = null)
+    {
+        $data = $request->validate([
+            'is_active' => ['required', 'boolean'],
+            'category' => [$key === null ? 'required' : 'nullable', Rule::in(['personal', 'work'])],
+        ]);
+
+        if ($key !== null) {
+            abort_unless(array_key_exists($key, self::FIXED_DOCUMENT_TYPES), 404, 'Unknown built-in document type.');
+            $keys = [$key];
+        } else {
+            $keys = array_keys(array_filter(self::FIXED_DOCUMENT_TYPES, fn ($category) => $category === $data['category']));
+        }
+
+        if ($request->boolean('is_active')) {
+            DisabledDocumentType::whereIn('key', $keys)->delete();
+        } else {
+            foreach ($keys as $fixedKey) {
+                DisabledDocumentType::firstOrCreate(['key' => $fixedKey]);
+            }
+        }
+
+        return $this->success(
+            ['keys' => $keys, 'is_active' => $request->boolean('is_active')],
+            $request->boolean('is_active') ? 'Document types shown' : 'Document types hidden'
+        );
     }
 
     /**
@@ -187,7 +244,25 @@ class WorkerDocumentController extends Controller
             'decision' => ['required', 'in:approved,rejected'],
             'rejection_reason' => ['required_if:decision,rejected', 'nullable', 'string', 'max:500'],
             'qualification_id' => ['nullable', 'integer', 'exists:qualifications,id'],
+            // For a qualification that expires and a document with no expiry date of its own.
+            'valid_until' => ['nullable', 'date'],
         ]);
+
+        $qualification = $data['decision'] === 'approved' && ! empty($data['qualification_id'])
+            ? Qualification::find($data['qualification_id'])
+            : null;
+
+        // A lapsing qualification takes the document's own expiry date (a licence
+        // card says when it ends) — or the one the reviewer types. Checked before
+        // anything is saved, so a missing date doesn't leave the document half-reviewed.
+        $validUntil = null;
+        if ($qualification?->requires_expiry) {
+            $validUntil = $data['valid_until'] ?? $document->expires_at?->toDateString();
+
+            if (! $validUntil) {
+                return $this->error("'{$qualification->name}' expires — set the document's expiry date, or enter the date it is valid until.", 422);
+            }
+        }
 
         $document->update([
             'review_status' => $data['decision'],
@@ -196,16 +271,32 @@ class WorkerDocumentController extends Controller
             'rejection_reason' => $data['decision'] === 'rejected' ? ($data['rejection_reason'] ?? null) : null,
         ]);
 
-        if ($data['decision'] === 'approved' && ! empty($data['qualification_id'])) {
-            WorkerQualification::firstOrCreate(
-                ['worker_id' => $document->worker_id, 'qualification_id' => $data['qualification_id']],
+        if ($qualification) {
+            $granted = WorkerQualification::firstOrCreate(
+                ['worker_id' => $document->worker_id, 'qualification_id' => $qualification->id],
                 [
                     'source' => 'document_verified',
                     'supporting_document_id' => $document->id,
                     'granted_by' => $request->user()->id,
                     'granted_at' => now(),
+                    'valid_until' => $validUntil,
+                    'is_verified' => true,
+                    'verified_by' => $request->user()->id,
+                    'verified_at' => now(),
                 ]
             );
+
+            // A renewed licence approved later extends the existing grant.
+            if (! $granted->wasRecentlyCreated) {
+                $granted->update([
+                    'supporting_document_id' => $document->id,
+                    'valid_until' => $validUntil,
+                    // The reviewer has now seen the document — a worker's own claim is verified.
+                    'is_verified' => true,
+                    'verified_by' => $request->user()->id,
+                    'verified_at' => now(),
+                ]);
+            }
         }
 
         return $this->success(new WorkerDocumentResource($document), 'Document reviewed');

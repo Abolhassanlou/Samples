@@ -2,6 +2,8 @@
 import { ref, onMounted, computed } from 'vue'
 import { useRoute } from 'vue-router'
 import AppShell from '@/components/layout/AppShell.vue'
+import WorkerWeekModal from '@/components/WorkerWeekModal.vue'
+import CustomAnswerRow from '@/components/CustomAnswerRow.vue'
 import { useAuthStore } from '@/stores/auth'
 import {
   fetchWorker,
@@ -20,10 +22,19 @@ import {
   viewDocument,
 } from '@/api/workers'
 import { fetchCustomFields, fetchWorkerAnswers } from '@/api/customFields'
-import { formatAnswer as formatCustomAnswer, isAnswered as isCustomAnswered, visibleQuestions } from '@/utils/customAnswers'
+import { describeWorkAuthorizationChange } from '@/utils/workAuthorizationChange'
+import { visibleQuestions } from '@/utils/customAnswers'
 import { fetchDocumentTypes } from '@/api/documentTypes'
 import { COUNTRIES } from '@/constants/countries'
 import { LANGUAGES } from '@/constants/languages'
+import {
+  contractTypeLabel,
+  workTimeLabel,
+  contractStatusLabel,
+  dateOnly,
+  formatDay,
+  CONTRACT_STATUSES,
+} from '@/utils/contractLabels'
 
 const LANGUAGE_OPTIONS = ['german', 'english', 'italian', 'french']
 
@@ -56,11 +67,14 @@ const branches = ref([])
 const documents = ref([])
 const skillFields = ref([])
 const personalInfoFields = ref([])
+const addressFields = ref([])
+const bankFields = ref([])
 // ALL of this worker's custom-question answers (every category) — the
 // Skills tab and the personal-info questions on Profile both read from it.
 const customAnswers = ref([])
 const personalDocTypes = ref([])
 const workDocTypes = ref([])
+
 
 const loading = ref(true)
 const errorMessage = ref('')
@@ -93,7 +107,7 @@ async function loadAll() {
   loading.value = true
   errorMessage.value = ''
   try {
-    const [w, e, c, b, d, sf, pf, sa, pdt, wdt] = await Promise.all([
+    const [w, e, c, b, d, sf, pf, af, bf, sa, pdt, wdt] = await Promise.all([
       fetchWorker(userId),
       fetchEmployment(userId),
       fetchContracts(userId),
@@ -101,6 +115,8 @@ async function loadAll() {
       fetchWorkerDocuments(userId),
       fetchCustomFields('skill'),
       fetchCustomFields('personal_info'),
+      fetchCustomFields('address'),
+      fetchCustomFields('bank'),
       fetchWorkerAnswers(userId),
       fetchDocumentTypes('personal'),
       fetchDocumentTypes('work'),
@@ -112,6 +128,8 @@ async function loadAll() {
     documents.value = d
     skillFields.value = sf
     personalInfoFields.value = pf
+    addressFields.value = af
+    bankFields.value = bf
     customAnswers.value = sa
     personalDocTypes.value = pdt
     workDocTypes.value = wdt
@@ -143,10 +161,21 @@ async function saveEmployment() {
   }
 }
 
+// Set only while the worker has changed a confirmed document and no admin has decided yet.
+const workAuthorizationChange = computed(() => describeWorkAuthorizationChange(worker.value?.work_authorization_change))
+
 // --- Custom-question answers (read-only — the worker's own self-reported answers) ---
-const formatAnswer = (field) => formatCustomAnswer(field, customAnswers.value)
-const isAnswered = (field) => isCustomAnswered(field, customAnswers.value)
-const personalInfoQuestions = computed(() => visibleQuestions(personalInfoFields.value, customAnswers.value))
+// The company's own questions that sit under the built-in Personal details / Address / Bank
+// details sections, grouped by the section each was set to show in (Skills have their own tab).
+const extraQuestionGroups = computed(() =>
+  [
+    { key: 'personal_info', label: 'Personal details', fields: personalInfoFields.value },
+    { key: 'address', label: 'Address', fields: addressFields.value },
+    { key: 'bank', label: 'Bank details', fields: bankFields.value },
+  ]
+    .map((group) => ({ ...group, questions: visibleQuestions(group.fields, customAnswers.value) }))
+    .filter((group) => group.questions.length > 0),
+)
 
 // --- Documents, split by category ---
 const personalDocuments = computed(() =>
@@ -264,8 +293,8 @@ function startEditContract(contract) {
     work_time_model: contract.work_time_model,
     is_marginal: contract.is_marginal,
     weekly_hours: contract.weekly_hours || '',
-    start_date: contract.start_date?.slice(0, 10) || '',
-    end_date: contract.end_date?.slice(0, 10) || '',
+    start_date: dateOnly(contract.start_date),
+    end_date: dateOnly(contract.end_date),
     status: contract.status,
     notes: contract.notes || '',
   }
@@ -312,6 +341,20 @@ function handleContractView(contract) {
 }
 
 const activeContract = computed(() => contracts.value.find((c) => c.status === 'active'))
+
+// The "Availability" popup — the same one-week view the Workers list opens.
+// It fetches the weekly template and qualifications itself, so this only
+// hands it what this page already has.
+const showAvailability = ref(false)
+const availabilityWorker = computed(() => ({
+  user_id: Number(userId),
+  name: [worker.value?.first_name, worker.value?.last_name].filter(Boolean).join(' ') || 'Worker',
+  employee_number: employment.value?.employee_number,
+  home_branch_name: branches.value.find((b) => b.id === employment.value?.home_branch_id)?.name,
+  status: worker.value?.status,
+  work_authorization_status: worker.value?.work_authorization_status,
+  active_contract: activeContract.value ?? null,
+}))
 </script>
 
 <template>
@@ -329,8 +372,17 @@ const activeContract = computed(() => contracts.value.find((c) => c.status === '
     <p v-else-if="loading" class="loading-note">Loading…</p>
 
     <template v-else-if="worker">
-      <h1 class="page-title">{{ worker.first_name || '' }} {{ worker.last_name || '' }}</h1>
-      <p class="page-lead">Personal record, employment relationship, skills, documents, and contracts.</p>
+      <div class="detail-header">
+        <div>
+          <h1 class="page-title">{{ worker.first_name || '' }} {{ worker.last_name || '' }}</h1>
+          <p class="page-lead">Personal record, employment relationship, skills, documents, and contracts.</p>
+        </div>
+        <button type="button" class="availability-button" @click="showAvailability = true">
+          📅 Availability
+        </button>
+      </div>
+
+      <WorkerWeekModal v-if="showAvailability" :worker="availabilityWorker" @close="showAvailability = false" />
 
       <div class="tabs">
         <button
@@ -493,6 +545,11 @@ const activeContract = computed(() => contracts.value.find((c) => c.status === '
 
         <div class="form-section">
           <h3 class="section-heading">Work authorization</h3>
+          <p v-if="workAuthorizationChange" class="change-note" role="status">
+            <strong>Changed by the worker on {{ workAuthorizationChange.when }}.</strong>
+            Before: {{ workAuthorizationChange.before }}. Compare the new details with the uploaded
+            document, then set the status below — deciding closes this notice.
+          </p>
           <div class="field-grid">
             <label class="field">
               <span class="field-label">Status</span>
@@ -538,23 +595,18 @@ const activeContract = computed(() => contracts.value.find((c) => c.status === '
       <!-- ADDITIONAL QUESTIONS — the company's own personal-info questions and
            this worker's answers. Read-only, like the Skills tab, and a separate
            panel on purpose: the Save button above doesn't touch these. -->
-      <section v-if="activeTab === 'profile' && personalInfoQuestions.length > 0" class="panel">
+      <section v-if="activeTab === 'profile' && extraQuestionGroups.length > 0" class="panel">
         <h2 class="panel-title">Additional questions</h2>
         <p class="panel-sublead">
-          The worker's own answers to your company's personal-info questions — read-only here;
-          they edit these from their own profile. Manage the question list itself from the Custom
-          Fields page.
+          The worker's own answers to your company's own questions for Personal details, Address and Bank details — read-only
+          here; they edit these from their own profile. A question marked <strong>internal</strong> isn't shown to the worker:
+          you fill it in here with Edit. Manage the question list itself from the Custom Fields page.
         </p>
 
-        <div class="skills-list">
-          <div v-for="field in personalInfoQuestions" :key="field.id" class="skill-row">
-            <span class="skill-label">
-              {{ field.label }}
-              <span v-if="!field.is_active" class="question-disabled">disabled</span>
-            </span>
-            <span v-if="isAnswered(field)" class="skill-value">{{ formatAnswer(field) }}</span>
-            <span v-else-if="field.is_required" class="skill-value skill-value--missing">Required — not answered yet</span>
-            <span v-else class="skill-value">—</span>
+        <div v-for="group in extraQuestionGroups" :key="group.key" class="question-group">
+          <h3 class="question-group-title">{{ group.label }}</h3>
+          <div class="skills-list">
+            <CustomAnswerRow v-for="field in group.questions" :key="field.id" :field="field" :answers="customAnswers" :user-id="userId" @updated="customAnswers = $event" />
           </div>
         </div>
       </section>
@@ -608,15 +660,13 @@ const activeContract = computed(() => contracts.value.find((c) => c.status === '
         <h2 class="panel-title">Skills</h2>
         <p class="panel-sublead">
           The worker's own answers to your company's skill questions — read-only here; they
-          edit these from their own profile. Manage the question list itself from the Custom
+          edit these from their own profile. A skill marked <strong>internal</strong> isn't shown to the
+          worker at all: you fill it in here with Edit. Manage the question list itself from the Custom
           Fields page.
         </p>
 
         <div v-if="skillFields.length > 0" class="skills-list">
-          <div v-for="field in skillFields" :key="field.id" class="skill-row">
-            <span class="skill-label">{{ field.label }}</span>
-            <span class="skill-value">{{ formatAnswer(field) }}</span>
-          </div>
+          <CustomAnswerRow v-for="field in skillFields" :key="field.id" :field="field" :answers="customAnswers" :user-id="userId" @updated="customAnswers = $event" />
         </div>
         <p v-else class="empty-note">No skill questions have been set up for your company yet.</p>
       </section>
@@ -684,9 +734,9 @@ const activeContract = computed(() => contracts.value.find((c) => c.status === '
           <div>
             <h2 class="panel-title">Contracts</h2>
             <p v-if="activeContract" class="active-contract-note">
-              Currently active: {{ activeContract.contract_type }} · {{ activeContract.work_time_model }}
+              Currently active: {{ contractTypeLabel(activeContract.contract_type) }} · {{ workTimeLabel(activeContract.work_time_model) }}
               <span v-if="activeContract.is_marginal">· marginal (Geringfügig)</span>
-              · {{ activeContract.is_permanent ? 'permanent' : `until ${activeContract.end_date}` }}
+              · {{ activeContract.is_permanent ? 'permanent' : `until ${formatDay(activeContract.end_date)}` }}
             </p>
             <p v-else class="no-active-contract-note">No active contract — this worker cannot be assigned to shifts.</p>
           </div>
@@ -752,7 +802,8 @@ const activeContract = computed(() => contracts.value.find((c) => c.status === '
           </button>
         </form>
 
-        <table v-if="contracts.length > 0" class="contracts-table">
+        <div v-if="contracts.length > 0" class="contracts-scroll">
+        <table class="contracts-table">
           <thead>
             <tr>
               <th>Type</th>
@@ -761,25 +812,24 @@ const activeContract = computed(() => contracts.value.find((c) => c.status === '
               <th>Dates</th>
               <th>Status</th>
               <th></th>
-              <th></th>
             </tr>
           </thead>
           <tbody>
             <template v-for="c in contracts" :key="c.id">
               <tr>
-                <td>{{ c.contract_type }}</td>
-                <td>{{ c.work_time_model }}</td>
+                <td>{{ contractTypeLabel(c.contract_type) }}</td>
+                <td>{{ workTimeLabel(c.work_time_model) }}</td>
                 <td>{{ c.is_marginal ? 'Yes' : '—' }}</td>
-                <td>{{ c.start_date }} → {{ c.is_permanent ? 'permanent' : c.end_date }}</td>
-                <td><span class="status-chip" :class="`status-chip--${c.status}`">{{ c.status }}</span></td>
+                <td class="dates-cell">{{ formatDay(c.start_date) }} → {{ c.is_permanent ? 'permanent' : formatDay(c.end_date) }}</td>
                 <td>
-                  <select :value="c.status" class="status-select" @change="setContractStatus(c, $event.target.value)">
-                    <option value="draft">draft</option>
-                    <option value="pending_signature">pending_signature</option>
-                    <option value="active">active</option>
-                    <option value="expired">expired</option>
-                    <option value="terminated">terminated</option>
-                    <option value="cancelled">cancelled</option>
+                  <select
+                    :value="c.status"
+                    class="status-select"
+                    :class="`status-select--${c.status}`"
+                    :aria-label="`Status: ${contractStatusLabel(c.status)}`"
+                    @change="setContractStatus(c, $event.target.value)"
+                  >
+                    <option v-for="(label, code) in CONTRACT_STATUSES" :key="code" :value="code">{{ label }}</option>
                   </select>
                 </td>
                 <td class="actions-cell">
@@ -793,7 +843,7 @@ const activeContract = computed(() => contracts.value.find((c) => c.status === '
                 </td>
               </tr>
               <tr v-if="editingContractId === c.id">
-                <td colspan="7">
+                <td colspan="6">
                   <div class="edit-form">
                     <div class="field-grid">
                       <label class="field">
@@ -854,6 +904,7 @@ const activeContract = computed(() => contracts.value.find((c) => c.status === '
             </template>
           </tbody>
         </table>
+        </div>
         <p v-else class="empty-note">No contracts yet.</p>
       </section>
     </template>
@@ -870,6 +921,49 @@ const activeContract = computed(() => contracts.value.find((c) => c.status === '
 .page-lead {
   color: var(--color-slate);
   margin: 0 0 1.5rem;
+}
+
+.question-group + .question-group {
+  margin-top: 1.1rem;
+}
+
+.question-group-title {
+  font-family: var(--font-display);
+  font-size: 0.8rem;
+  font-weight: 700;
+  color: var(--color-slate);
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  margin: 0 0 0.4rem;
+}
+
+.detail-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 1rem;
+}
+
+.availability-button {
+  flex-shrink: 0;
+  font-size: 0.85rem;
+  font-weight: 600;
+  padding: 0.5rem 1rem;
+  color: var(--color-ink);
+  background: var(--color-amber);
+  border: 0;
+  border-radius: 8px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.availability-button:hover {
+  background: var(--color-amber-dark);
+}
+
+.availability-button:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 3px rgba(224, 151, 58, 0.35);
 }
 
 .error-banner {
@@ -1099,6 +1193,7 @@ const activeContract = computed(() => contracts.value.find((c) => c.status === '
   cursor: not-allowed;
 }
 
+
 .skills-list {
   display: flex;
   flex-direction: column;
@@ -1126,21 +1221,20 @@ const activeContract = computed(() => contracts.value.find((c) => c.status === '
   color: var(--color-slate);
 }
 
+.change-note {
+  margin: -0.25rem 0 1rem;
+  padding: 0.65rem 0.8rem;
+  font-size: 0.82rem;
+  line-height: 1.5;
+  color: var(--color-ink);
+  background: rgba(224, 151, 58, 0.14);
+  border: 1px solid rgba(224, 151, 58, 0.4);
+  border-radius: 8px;
+}
+
 .skill-value--missing {
   color: var(--color-amber-dark);
   font-weight: 600;
-}
-
-/* A question since switched off, still listed because this worker had answered it. */
-.question-disabled {
-  margin-left: 0.5rem;
-  font-size: 0.68rem;
-  font-weight: 600;
-  color: var(--color-slate);
-  background: var(--color-paper);
-  border: 1px solid var(--color-line);
-  border-radius: 999px;
-  padding: 0.05rem 0.5rem;
 }
 
 .doc-list {
@@ -1292,9 +1386,17 @@ const activeContract = computed(() => contracts.value.find((c) => c.status === '
   margin-bottom: 1.5rem;
 }
 
+.contracts-scroll {
+  overflow-x: auto;
+}
+
 .contracts-table {
   width: 100%;
   border-collapse: collapse;
+}
+
+.dates-cell {
+  white-space: nowrap;
 }
 
 .contracts-table th {
@@ -1336,9 +1438,25 @@ const activeContract = computed(() => contracts.value.find((c) => c.status === '
 
 .status-select {
   font-size: 0.78rem;
-  padding: 0.3rem 0.4rem;
-  border: 1px solid var(--color-line);
-  border-radius: 6px;
+  font-weight: 600;
+  padding: 0.3rem 0.5rem;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  background: rgba(74, 90, 106, 0.12);
+  color: var(--color-slate);
+  cursor: pointer;
+}
+
+.status-select--active {
+  background: rgba(76, 139, 108, 0.15);
+  color: var(--color-green);
+}
+
+.status-select--terminated,
+.status-select--cancelled,
+.status-select--expired {
+  background: rgba(181, 83, 63, 0.12);
+  color: var(--color-danger);
 }
 
 .empty-note {

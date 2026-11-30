@@ -32,6 +32,8 @@ class ShiftRequest extends FormRequest
             'internal_contact_name' => ['nullable', 'string', 'max:255'],
             'internal_contact_phone' => ['nullable', 'string', 'max:20'],
 
+            'shift_role_id' => ['nullable', 'integer', 'exists:shift_roles,id'],
+
             'quantity_needed' => ['sometimes', 'integer', 'min:1'],
 
             'rate_type' => ['sometimes', 'in:hourly,fixed'],
@@ -43,12 +45,13 @@ class ShiftRequest extends FormRequest
             'ends_at' => [$isCreating ? 'required' : 'sometimes', 'date', 'after:starts_at'],
 
             'qualification_policy' => ['sometimes', 'in:strict,override,warn'],
+            'staffing_mode' => ['sometimes', 'in:open,assign'],
 
-            // open | partially_filled | filled | in_progress | completed
+            // open | awaiting_confirmation | partially_filled | filled | in_progress | completed
             // | cancelled — "Disable" on the admin page just sets this
             // to "cancelled" via this same update endpoint, rather than
             // needing a separate one.
-            'status' => ['sometimes', 'in:open,partially_filled,filled,in_progress,completed,cancelled'],
+            'status' => ['sometimes', 'in:open,awaiting_confirmation,partially_filled,filled,in_progress,completed,cancelled'],
         ];
     }
 }

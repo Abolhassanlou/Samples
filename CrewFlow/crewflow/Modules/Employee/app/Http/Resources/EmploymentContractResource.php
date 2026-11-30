@@ -18,8 +18,11 @@ class EmploymentContractResource extends JsonResource
             'work_time_model' => $this->work_time_model,
             'is_marginal' => $this->is_marginal,
             'weekly_hours' => $this->weekly_hours,
-            'start_date' => $this->start_date,
-            'end_date' => $this->end_date,
+            // Plain "YYYY-MM-DD": a Carbon date serialises as a UTC timestamp
+            // (local midnight becomes the previous day at 22:00Z), which the
+            // admin then shows — and saves back — one day early.
+            'start_date' => $this->start_date?->toDateString(),
+            'end_date' => $this->end_date?->toDateString(),
             // Derived, not stored — see EmploymentContract::isPermanent().
             'is_permanent' => $this->isPermanent(),
             'status' => $this->status,
@@ -32,7 +35,7 @@ class EmploymentContractResource extends JsonResource
             'file_path' => $this->file_path,
             'signed_at' => $this->signed_at,
             'is_signed' => $this->isSigned(),
-            'termination_date' => $this->termination_date,
+            'termination_date' => $this->termination_date?->toDateString(),
             'termination_reason' => $this->termination_reason,
             'notes' => $this->notes,
             'created_at' => $this->created_at,

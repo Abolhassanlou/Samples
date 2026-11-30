@@ -1,11 +1,17 @@
 <script setup>
-import { ref, onMounted } from 'vue'
+import { ref, computed, onMounted } from 'vue'
 import { useAuthStore } from '@/stores/auth'
 import { fetchCustomFields, fetchAnswers, saveAnswers } from '@/api/customFields'
 import CustomFieldForm from '@/components/CustomFieldForm.vue'
 
 const props = defineProps({
-  category: { type: String, required: true }, // "personal_info" | "skill"
+  category: { type: String, required: true }, // "personal_info" | "address" | "bank" | "skill" — the section the questions are shown in
+  // For a block that sits under a built-in form (Personal details, Address, Bank
+  // details): given a title it renders as a separate "Additional questions" block,
+  // and with `hideWhenEmpty` it renders nothing at all when the company hasn't
+  // added any questions for this section.
+  title: { type: String, default: '' },
+  hideWhenEmpty: { type: Boolean, default: false },
 })
 
 const auth = useAuthStore()
@@ -17,6 +23,8 @@ const loadError = ref('')
 const saving = ref(false)
 const saveError = ref('')
 const savedNote = ref(false)
+
+const hidden = computed(() => props.hideWhenEmpty && !loading.value && !loadError.value && fields.value.length === 0)
 
 // What the server said, in plain text — a validation failure arrives as
 // { message, errors: { 'answers.0.value': ['…'] } }, anything else as just
@@ -61,7 +69,8 @@ async function handleSave(payload) {
 </script>
 
 <template>
-  <div>
+  <div v-if="!hidden" :class="{ 'extra-block': title }">
+    <h4 v-if="title && fields.length" class="extra-title">{{ title }}</h4>
     <p v-if="loading" class="loading-note">Loading…</p>
     <p v-else-if="loadError" class="error-note" role="alert">
       {{ loadError }}
@@ -76,6 +85,19 @@ async function handleSave(payload) {
 </template>
 
 <style scoped>
+.extra-block {
+  margin-top: 1.25rem;
+  padding-top: 1.25rem;
+  border-top: 1px dashed var(--color-line);
+}
+
+.extra-title {
+  font-family: var(--font-display);
+  font-size: 0.85rem;
+  color: var(--color-slate);
+  margin: 0 0 0.9rem;
+}
+
 .loading-note {
   font-size: 0.82rem;
   color: var(--color-slate);

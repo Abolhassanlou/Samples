@@ -3,6 +3,7 @@
 namespace Modules\Shift\Models;
 
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\HasMany;
 
 /**
  * A dynamic, company-defined catalog of position types within a shift
@@ -18,4 +19,9 @@ class ShiftRole extends Model
         'name',
         'description',
     ];
+
+    public function shifts(): HasMany
+    {
+        return $this->hasMany(Shift::class, 'shift_role_id');
+    }
 }

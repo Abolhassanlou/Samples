@@ -23,7 +23,9 @@ class WorkerExpiringDocumentResource extends JsonResource
             'work_authorization_status' => $this->work_authorization_status,
             'work_authorization_type' => $this->work_authorization_type,
             'work_authorization_expiry_date' => $this->work_authorization_expiry_date,
-            'is_expired' => $this->work_authorization_expiry_date?->isPast() ?? false,
+            // Expired once the expiry DAY is over (valid through its end) — same
+            // rule as WorkerEligibility; isPast() would flag it from midnight.
+            'is_expired' => $this->work_authorization_expiry_date?->lt(today()) ?? false,
         ];
     }
 }

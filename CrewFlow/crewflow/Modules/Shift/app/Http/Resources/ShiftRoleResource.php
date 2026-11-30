@@ -13,6 +13,8 @@ class ShiftRoleResource extends JsonResource
             'id' => $this->id,
             'name' => $this->name,
             'description' => $this->description,
+            // Only when the list loads the count: how many shifts use this role.
+            'shifts_count' => $this->whenCounted('shifts'),
         ];
     }
 }

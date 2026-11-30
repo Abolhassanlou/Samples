@@ -32,6 +32,20 @@ export function fetchFixedDocumentTypes(category) {
   return client.get('documents/types', { params: { category } }).then((r) => r.data.data)
 }
 
+/**
+ * Hide (isActive false) or show a built-in document type for this company.
+ * Hiding removes it from workers' checklists and blocks new uploads of it;
+ * nothing already uploaded is touched. users.manage only.
+ */
+export function setFixedDocumentTypeActive(key, isActive) {
+  return client.put(`documents/types/${key}`, { is_active: isActive }).then((r) => r.data.data)
+}
+
+/** The same, for every built-in type in one category ("personal" | "work") at once. */
+export function setFixedDocumentTypesActive(category, isActive) {
+  return client.put('documents/types', { category, is_active: isActive }).then((r) => r.data.data)
+}
+
 export function fetchCustomDocumentTypes(category) {
   return client.get('custom-document-types', { params: { category } }).then((r) => r.data.data)
 }
@@ -59,4 +73,15 @@ export function deleteCustomDocumentType(id) {
  */
 export function fetchWorkerAnswers(userId) {
   return client.get(`users/${userId}/custom-field-answers`).then((r) => r.data.data)
+}
+
+/**
+ * An admin filling in answers on a worker's behalf — what the Skills tab does
+ * for an internal question the worker never sees. Same endpoint the worker's
+ * own profile uses (self-or-users.manage). Only the answers sent are touched.
+ * answers: [{ custom_field_definition_id, value, valid_until }]. Returns all of
+ * the worker's answers, internal ones included.
+ */
+export function saveWorkerAnswers(userId, answers) {
+  return client.post(`users/${userId}/custom-field-answers`, { answers }).then((r) => r.data.data)
 }

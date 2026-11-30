@@ -12,6 +12,15 @@ class ShiftResource extends JsonResource
         return [
             'id' => $this->id,
             'event_id' => $this->event_id,
+            // The company role this shift is for (shift_roles catalog); null for a free-typed group.
+            'shift_role_id' => $this->shift_role_id,
+            'role_name' => $this->whenLoaded('role', fn () => $this->role?->name),
+            // Only when eager-loaded: what the shift belongs to, so a list can show "Event: …".
+            'event' => $this->whenLoaded('event', fn () => $this->event ? [
+                'id' => $this->event->id,
+                'title' => $this->event->title,
+                'visibility' => $this->event->visibility,
+            ] : null),
             'branch_id' => $this->branch_id,
             'client_id' => $this->client_id,
             'title' => $this->title,
@@ -26,6 +35,8 @@ class ShiftResource extends JsonResource
             'internal_contact_phone' => $this->internal_contact_phone,
             'quantity_needed' => $this->quantity_needed,
             'confirmed_count' => $this->confirmedAssignmentsCount(),
+            // Assigned but not yet confirmed by the worker.
+            'awaiting_count' => $this->pendingAssignmentsCount(),
             // Only populated when eager-loaded (see ShiftController) —
             // avoids an N+1 query on every shift in a list when nobody
             // actually needs the names, just the count above.
@@ -35,6 +46,12 @@ class ShiftResource extends JsonResource
                     'worker_id' => $a->worker_id,
                     'name' => $a->worker?->name,
                 ])
+            ),
+            // How many workers applied and wait for an answer — for the people who assign
+            // them only (a worker must not see how many others applied).
+            'applicants_count' => $this->when(
+                $request->user()?->can('shifts.dispatch'),
+                fn () => (int) ($this->applicants_count ?? $this->pendingInterests()->count()),
             ),
             'positions' => ShiftPositionResource::collection($this->whenLoaded('positions')),
             'rate_type' => $this->rate_type,
@@ -51,6 +68,7 @@ class ShiftResource extends JsonResource
             'ends_at' => $this->ends_at,
             'status' => $this->status,
             'qualification_policy' => $this->qualification_policy,
+            'staffing_mode' => $this->staffing_mode,
             'created_at' => $this->created_at,
         ];
     }

@@ -30,7 +30,7 @@ class WorkerDirectoryController extends Controller
                 'user',
                 'companyWorker.homeBranch',
                 'companyWorker.contracts',
-                'qualifications.qualification',
+                'validQualifications.qualification',
                 // Weekly template rows, plus dated rows for the next two
                 // weeks only — a worker who's saved months of dated
                 // availability would otherwise ship every one of those
@@ -107,9 +107,16 @@ class WorkerDirectoryController extends Controller
         }
 
         if ($request->filled('qualification_id')) {
-            $query->whereHas('qualifications', function ($q) use ($request) {
+            // Only a qualification that is still valid counts for the filter.
+            $query->whereHas('validQualifications', function ($q) use ($request) {
                 $q->where('qualification_id', $request->integer('qualification_id'));
             });
+        }
+
+        // The review queue: workers who changed a confirmed document and are
+        // still waiting for an admin to decide (see WorkerController::update).
+        if ($request->boolean('work_authorization_changed')) {
+            $query->whereNotNull('work_authorization_change');
         }
 
         // Preferred: date (YYYY-MM-DD) + time (HH:MM), given together — a

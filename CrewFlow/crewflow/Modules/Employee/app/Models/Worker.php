@@ -46,6 +46,9 @@ class Worker extends Model
         'work_authorization_status',
         'work_authorization_type',
         'work_authorization_expiry_date',
+        // Set/cleared only by WorkerController::update — never by a request body
+        // (WorkerRequest has no rule for it, so validated() can't carry it).
+        'work_authorization_change',
     ];
 
     protected function casts(): array
@@ -54,6 +57,7 @@ class Worker extends Model
             'date_of_birth' => 'date',
             'languages_spoken' => 'array',
             'work_authorization_expiry_date' => 'date',
+            'work_authorization_change' => 'array',
         ];
     }
 
@@ -70,6 +74,12 @@ class Worker extends Model
     public function documents(): HasMany
     {
         return $this->hasMany(WorkerDocument::class, 'worker_id', 'user_id');
+    }
+
+    /** Only the qualifications still valid today (see WorkerQualification::scopeValidOn). */
+    public function validQualifications(): HasMany
+    {
+        return $this->qualifications()->validOn();
     }
 
     public function qualifications(): HasMany

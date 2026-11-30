@@ -9,6 +9,12 @@ use Modules\Client\Models\Client;
 use Modules\Organization\Models\Branch;
 
 /**
+ * `visibility` decides who sees the event's shifts:
+ *   draft   — nobody but the admins; no one can be assigned yet.
+ *   public  — every worker who qualifies (the normal shift rules), and may apply.
+ *   private — only workers assigned to one of its shifts, and then ALL of its shifts.
+ * See ShiftVisibility.
+ *
  * Groups multiple Shifts under one big occasion sharing a client/location
  * (e.g. a wedding needing separate Shifts for drivers and guards, each
  * with their own precise time window). Optional — a Shift doesn't need
@@ -34,6 +40,7 @@ class Event extends Model
         'starts_at',
         'ends_at',
         'requires_contract',
+        'visibility',
         'created_by',
     ];
 
@@ -47,6 +54,12 @@ class Event extends Model
             'requires_contract' => 'boolean',
         ];
     }
+
+    public const DRAFT = 'draft';
+
+    public const PUBLIC = 'public';
+
+    public const PRIVATE = 'private';
 
     public function branch(): BelongsTo
     {
@@ -63,9 +76,20 @@ class Event extends Model
         return $this->hasMany(Shift::class);
     }
 
+    /** Shifts that still happen (not cancelled). */
+    public function activeShifts(): HasMany
+    {
+        return $this->hasMany(Shift::class)->where('status', '!=', 'cancelled');
+    }
+
     public function transportGroups(): HasMany
     {
         return $this->hasMany(TransportGroup::class);
+    }
+
+    public function teams(): HasMany
+    {
+        return $this->hasMany(EventTeam::class)->orderBy('date')->orderBy('position')->orderBy('id');
     }
 
     public function branchAccess(): HasMany

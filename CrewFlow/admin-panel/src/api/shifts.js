@@ -30,6 +30,30 @@ export function createAssignment(shiftId, payload) {
 }
 
 /**
+ * Everyone who could fill this shift, best match first — { requirements,
+ * candidates, not_assignable_count }. Each candidate says whether they hold
+ * the required qualifications, how much of the shift's time they've offered,
+ * and whether they clash with another booking. See ShiftCandidates (Shift module).
+ */
+export function fetchShiftCandidates(shiftId) {
+  return client.get(`shifts/${shiftId}/candidates`).then((r) => r.data.data)
+}
+
+/** The qualifications this shift requires — { id, qualification_id, qualification_name, shift_position_id }. */
+export function fetchShiftQualifications(shiftId) {
+  return client.get(`shifts/${shiftId}/qualifications`).then((r) => r.data.data)
+}
+
+export function addShiftQualification(shiftId, qualificationId) {
+  return client.post(`shifts/${shiftId}/qualifications`, { qualification_id: qualificationId }).then((r) => r.data.data)
+}
+
+/** `requirementId` is the `id` from fetchShiftQualifications, not the qualification's own id. */
+export function removeShiftQualification(shiftId, requirementId) {
+  return client.delete(`shifts/${shiftId}/qualifications/${requirementId}`)
+}
+
+/**
  * Permanent — cascades to positions, qualifications, interests, and
  * assignments tied to this shift. Prefer updateShift(id, { status:
  * 'cancelled' }) unless that's genuinely wanted (see the confirmation
