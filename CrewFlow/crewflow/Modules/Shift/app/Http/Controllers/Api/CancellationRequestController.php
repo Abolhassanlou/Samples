@@ -8,6 +8,7 @@ use Modules\Core\Traits\ApiResponse;
 use Modules\Shift\Http\Resources\CancellationRequestResource;
 use Modules\Shift\Models\Assignment;
 use Modules\Shift\Models\CancellationRequest;
+use Modules\Shift\Services\ShiftNotifier;
 
 class CancellationRequestController extends Controller
 {
@@ -89,10 +90,8 @@ class CancellationRequestController extends Controller
             'processed_at' => now(),
         ]);
 
-        $shift = $assignment->shift;
-        if (! $shift->isFull()) {
-            $shift->update(['status' => $shift->confirmedAssignmentsCount() > 0 ? 'partially_filled' : 'open']);
-        }
+        $assignment->shift->syncStatus();
+        app(ShiftNotifier::class)->cancellationDecided($cancellationRequest, true);
 
         return $this->success(new CancellationRequestResource($cancellationRequest), 'Cancellation approved, slot reopened');
     }
@@ -112,6 +111,8 @@ class CancellationRequestController extends Controller
             'processed_by' => $request->user()->id,
             'processed_at' => now(),
         ]);
+
+        app(ShiftNotifier::class)->cancellationDecided($cancellationRequest, false);
 
         return $this->success(new CancellationRequestResource($cancellationRequest), 'Cancellation rejected');
     }

@@ -24,6 +24,8 @@ class WorkerDirectoryResource extends JsonResource
             'work_authorization_status' => $this->work_authorization_status,
             'work_authorization_type' => $this->work_authorization_type,
             'work_authorization_expiry_date' => $this->work_authorization_expiry_date,
+            // null unless the worker changed a confirmed document and an admin hasn't decided yet
+            'work_authorization_change' => $this->work_authorization_change,
             'home_branch_id' => $companyWorker?->home_branch_id,
             'home_branch_name' => $companyWorker?->homeBranch?->name,
             'works_night_shifts' => (bool) $companyWorker?->works_night_shifts,
@@ -33,9 +35,9 @@ class WorkerDirectoryResource extends JsonResource
                 'is_marginal' => $activeContract->is_marginal,
                 'weekly_hours' => $activeContract->weekly_hours,
                 'is_permanent' => $activeContract->isPermanent(),
-                'end_date' => $activeContract->end_date,
+                'end_date' => $activeContract->end_date?->toDateString(),
             ] : null,
-            'qualifications' => $this->qualifications->map(fn ($wq) => [
+            'qualifications' => $this->validQualifications->map(fn ($wq) => [
                 'id' => $wq->qualification_id,
                 'name' => $wq->qualification?->name,
             ]),

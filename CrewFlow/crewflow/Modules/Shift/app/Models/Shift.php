@@ -22,6 +22,11 @@ use Modules\Organization\Models\Branch;
  * they can act — but a dispatcher reviewing that worker's interest/
  * assignment sees a flag that this specific one doesn't actually meet
  * the requirement — see `ShiftVisibility::workerQualifies()`).
+ *
+ * `staffing_mode`: `open` (default) — workers browse and apply, a
+ * dispatcher picks from the applicants; `assign` — the dispatcher picks
+ * the people (see ShiftCandidates) and each one confirms. An `assign`
+ * shift is hidden from every worker who isn't assigned to it.
  */
 class Shift extends Model
 {
@@ -29,6 +34,7 @@ class Shift extends Model
 
     protected $fillable = [
         'event_id',
+        'shift_role_id',
         'branch_id',
         'client_id',
         'title',
@@ -50,6 +56,7 @@ class Shift extends Model
         'ends_at',
         'status',
         'qualification_policy',
+        'staffing_mode',
         'created_by',
     ];
 
@@ -64,6 +71,12 @@ class Shift extends Model
             'location_lat' => 'decimal:7',
             'location_lng' => 'decimal:7',
         ];
+    }
+
+    /** The company role (from the shift_roles catalog) this shift is for, if one was picked. */
+    public function role(): BelongsTo
+    {
+        return $this->belongsTo(ShiftRole::class, 'shift_role_id');
     }
 
     public function event(): BelongsTo
@@ -84,6 +97,12 @@ class Shift extends Model
     public function interests(): HasMany
     {
         return $this->hasMany(ShiftInterest::class);
+    }
+
+    /** Workers who applied and are still waiting for an answer (pending, or on the waiting list). */
+    public function pendingInterests(): HasMany
+    {
+        return $this->hasMany(ShiftInterest::class)->whereIn('status', ['pending', 'waitlisted']);
     }
 
     public function assignments(): HasMany
@@ -125,6 +144,45 @@ class Shift extends Model
     public function hasPositions(): bool
     {
         return $this->positions()->exists();
+    }
+
+    /**
+     * Re-derive the staffing status from the live assignments:
+     *
+     *   open                   nobody assigned (removed ones don't count)
+     *   awaiting_confirmation  someone is assigned but nobody has confirmed yet
+     *   partially_filled       at least one confirmed, headcount not reached
+     *   filled                 headcount reached with confirmed workers
+     *
+     * Only touches those four — a shift that is in progress, completed or
+     * cancelled keeps its status. Call after anything that adds, removes,
+     * confirms or resets an assignment.
+     */
+    public function syncStatus(): void
+    {
+        if (! in_array($this->status, ['open', 'awaiting_confirmation', 'partially_filled', 'filled'], true)) {
+            return;
+        }
+
+        if ($this->isFull()) {
+            $next = 'filled';
+        } elseif ($this->confirmedAssignmentsCount() > 0) {
+            $next = 'partially_filled';
+        } elseif ($this->pendingAssignmentsCount() > 0) {
+            $next = 'awaiting_confirmation';
+        } else {
+            $next = 'open';
+        }
+
+        if ($next !== $this->status) {
+            $this->update(['status' => $next]);
+        }
+    }
+
+    /** Assigned, but the worker hasn't confirmed yet. */
+    public function pendingAssignmentsCount(): int
+    {
+        return $this->assignments()->where('status', 'pending_worker_confirmation')->count();
     }
 
     public function confirmedAssignmentsCount(): int

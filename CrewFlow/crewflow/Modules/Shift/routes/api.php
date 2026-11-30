@@ -5,6 +5,7 @@ use Modules\Shift\Http\Controllers\Api\AssignmentController;
 use Modules\Shift\Http\Controllers\Api\CancellationRequestController;
 use Modules\Shift\Http\Controllers\Api\EventBranchAccessController;
 use Modules\Shift\Http\Controllers\Api\EventController;
+use Modules\Shift\Http\Controllers\Api\EventTeamController;
 use Modules\Shift\Http\Controllers\Api\EventWorkerAccessController;
 use Modules\Shift\Http\Controllers\Api\ShiftController;
 use Modules\Shift\Http\Controllers\Api\ShiftInterestController;
@@ -29,6 +30,9 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::middleware('permission:shifts.create')->group(function () {
         Route::post('events', [EventController::class, 'store']);
         Route::put('events/{event}', [EventController::class, 'update']);
+        Route::delete('events/{event}', [EventController::class, 'destroy']);
+        Route::post('events/{event}/shifts', [EventController::class, 'addShifts']);
+        Route::post('events/{event}/cancel', [EventController::class, 'cancel']);
 
         Route::post('shift-roles', [ShiftRoleController::class, 'store']);
         Route::put('shift-roles/{shift_role}', [ShiftRoleController::class, 'update']);
@@ -56,13 +60,27 @@ Route::middleware('auth:sanctum')->group(function () {
     // the Jobs tab uses. Self-scoped, no special permission.
     Route::get('my-interests', [ShiftInterestController::class, 'mine']);
     Route::get('my-assignments', [AssignmentController::class, 'mine']);
+    // The teams (car, crew …) the signed-in worker is in.
+    Route::get('my-teams', [EventTeamController::class, 'mine']);
 
     // Dispatching: viewing interested workers + assigning requires shifts.dispatch.
     Route::middleware('permission:shifts.dispatch')->group(function () {
         Route::get('shifts/{shift}/interests', [ShiftInterestController::class, 'index']);
         Route::get('shifts/{shift}/assignments', [AssignmentController::class, 'index']);
+        // Who could fill this shift, best match first (qualifications + availability).
+        Route::get('shifts/{shift}/candidates', [AssignmentController::class, 'candidates']);
         Route::post('shifts/{shift}/assignments', [AssignmentController::class, 'store']);
         Route::delete('assignments/{assignment}', [AssignmentController::class, 'destroy']);
+
+        // Teams inside an event: a car, a crew, a station — per day, with a chat each.
+        Route::get('events/{event}/teams', [EventTeamController::class, 'index']);
+        Route::post('events/{event}/teams', [EventTeamController::class, 'store']);
+        Route::post('events/{event}/teams/split', [EventTeamController::class, 'split']);
+        Route::post('events/{event}/teams/copy', [EventTeamController::class, 'copy']);
+        Route::put('events/{event}/teams/{team}', [EventTeamController::class, 'update']);
+        Route::delete('events/{event}/teams/{team}', [EventTeamController::class, 'destroy']);
+        Route::post('events/{event}/teams/{team}/members', [EventTeamController::class, 'addMember']);
+        Route::delete('events/{event}/teams/{team}/members/{workerId}', [EventTeamController::class, 'removeMember'])->whereNumber('workerId');
 
         Route::get('events/{event}/transport-groups', [TransportGroupController::class, 'index']);
         Route::post('events/{event}/transport-groups', [TransportGroupController::class, 'store']);

@@ -2,11 +2,13 @@
 
 namespace Modules\Employee\Http\Controllers\Api;
 
+use Illuminate\Http\Request;
 use Illuminate\Routing\Controller;
 use Modules\Core\Traits\ApiResponse;
 use Modules\Employee\Http\Requests\QualificationRequest;
 use Modules\Employee\Http\Resources\QualificationResource;
 use Modules\Employee\Models\Qualification;
+use Modules\Employee\Models\WorkerQualification;
 
 /**
  * Authorization for mutating actions handled at the route level
@@ -17,23 +19,56 @@ class QualificationController extends Controller
 {
     use ApiResponse;
 
-    public function index()
+    /**
+     * Someone who manages people or shifts sees the whole catalog. A worker only
+     * gets the ones they fill in themselves — the company's internal
+     * qualifications are never even named to them.
+     */
+    public function index(Request $request)
     {
-        return $this->success(QualificationResource::collection(Qualification::orderBy('name')->get()));
+        $user = $request->user();
+        $staff = $user->can('qualifications.manage') || $user->can('users.manage') || $user->can('shifts.dispatch');
+
+        $query = Qualification::orderBy('name');
+
+        if (! $staff) {
+            $query->where('filled_by', 'worker');
+        }
+
+        return $this->success(QualificationResource::collection($query->get()));
     }
 
     public function store(QualificationRequest $request)
     {
-        $qualification = Qualification::create($request->validated());
+        $qualification = Qualification::create($this->normalized($request->validated()));
 
         return $this->success(new QualificationResource($qualification), 'Qualification created', 201);
     }
 
     public function update(QualificationRequest $request, Qualification $qualification)
     {
-        $qualification->update($request->validated());
+        $qualification->update($this->normalized($request->validated()));
+
+        // Claims already waiting for an admin follow the skill's new setting:
+        // switch "needs verification" off and they count; on again and they wait.
+        if ($qualification->wasChanged('requires_verification')) {
+            WorkerQualification::where('qualification_id', $qualification->id)
+                ->where('source', 'self_declared')
+                ->whereNull('verified_by')
+                ->update(['is_verified' => ! $qualification->requires_verification]);
+        }
 
         return $this->success(new QualificationResource($qualification), 'Qualification updated');
+    }
+
+    /** A skill the worker fills in is, by definition, visible to them. */
+    private function normalized(array $data): array
+    {
+        if (($data['filled_by'] ?? null) === 'worker') {
+            $data['visible_to_worker'] = true;
+        }
+
+        return $data;
     }
 
     public function destroy(Qualification $qualification)

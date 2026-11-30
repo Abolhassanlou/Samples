@@ -29,6 +29,7 @@ class ChatConversation extends Model
         'type',
         'title',
         'event_id',
+        'event_team_id', // set for an Event team's own group chat (see TeamChat)
     ];
 
     public function participants(): BelongsToMany

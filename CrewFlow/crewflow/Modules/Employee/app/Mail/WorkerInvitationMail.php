@@ -24,7 +24,9 @@ class WorkerInvitationMail extends Mailable
 
     public function build(): self
     {
-        return $this->subject("You're invited to join {$this->companyName} on CrewFlow")
+        // Sent as the company (display name only) — see ShiftNotificationMail.
+        return $this->from(config('mail.from.address'), $this->companyName)
+            ->subject("You're invited to join {$this->companyName} on CrewFlow")
             ->text('employee::emails.worker-invitation-plain', [
                 'inviteUrl' => $this->inviteUrl,
                 'companyName' => $this->companyName,

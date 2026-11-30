@@ -2,9 +2,13 @@
 
 namespace Modules\Shift\Providers;
 
+use Illuminate\Console\Scheduling\Schedule;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Support\ServiceProvider;
 use Modules\Employee\Contracts\ReservedTimeProvider;
+use Modules\Shift\Console\Commands\SendShiftReminders;
+use Modules\Shift\Models\Assignment;
+use Modules\Shift\Observers\AssignmentTeamObserver;
 use Modules\Shift\Services\ReservedTimes;
 
 class ShiftServiceProvider extends ServiceProvider
@@ -17,6 +21,11 @@ class ShiftServiceProvider extends ServiceProvider
     {
         $this->registerConfig();
         $this->registerRoutes();
+        $this->registerViews();
+        $this->registerCommands();
+        $this->registerSchedule();
+        // A worker whose assignment ends leaves their team that day.
+        Assignment::observe(AssignmentTeamObserver::class);
         // Deliberately NOT calling loadMigrationsFrom() — see Authentication
         // module's README for why. Migrations live in `database/tenant-migrations`
         // and are picked up only by `php artisan tenants:migrate`.
@@ -41,6 +50,34 @@ class ShiftServiceProvider extends ServiceProvider
         $this->mergeConfigFrom(
             module_path($this->moduleName, 'config/config.php'), $this->moduleNameLower
         );
+    }
+
+    protected function registerViews(): void
+    {
+        $this->loadViewsFrom(module_path($this->moduleName, 'resources/views'), $this->moduleNameLower);
+    }
+
+    protected function registerCommands(): void
+    {
+        if ($this->app->runningInConsole()) {
+            $this->commands([SendShiftReminders::class]);
+        }
+    }
+
+    /**
+     * Registered here (like the Employee module does) so the module stays
+     * self-contained. Every five minutes is plenty for "a day / an hour
+     * before"; withoutOverlapping stops a slow mail server from stacking runs.
+     * Needs the server's usual `schedule:run` cron entry.
+     */
+    protected function registerSchedule(): void
+    {
+        $this->app->booted(function () {
+            $this->app->make(Schedule::class)
+                ->command(SendShiftReminders::class)
+                ->everyFiveMinutes()
+                ->withoutOverlapping();
+        });
     }
 
     protected function registerRoutes(): void

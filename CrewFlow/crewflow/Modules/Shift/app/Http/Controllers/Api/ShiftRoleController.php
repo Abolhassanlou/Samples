@@ -19,7 +19,7 @@ class ShiftRoleController extends Controller
 
     public function index()
     {
-        return $this->success(ShiftRoleResource::collection(ShiftRole::orderBy('name')->get()));
+        return $this->success(ShiftRoleResource::collection(ShiftRole::withCount('shifts')->orderBy('name')->get()));
     }
 
     public function store(ShiftRoleRequest $request)

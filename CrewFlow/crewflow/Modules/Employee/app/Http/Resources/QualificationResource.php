@@ -13,6 +13,11 @@ class QualificationResource extends JsonResource
             'id' => $this->id,
             'name' => $this->name,
             'description' => $this->description,
+            'category' => $this->category,
+            'requires_expiry' => (bool) $this->requires_expiry,
+            'filled_by' => $this->filled_by,
+            'visible_to_worker' => (bool) $this->visible_to_worker,
+            'requires_verification' => (bool) $this->requires_verification,
         ];
     }
 }

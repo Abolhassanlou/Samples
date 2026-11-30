@@ -42,7 +42,7 @@ class ShiftInterestController extends Controller
     {
         $interests = ShiftInterest::where('worker_id', $request->user()->id)
             ->whereIn('status', ['pending', 'waitlisted'])
-            ->with(['shift', 'position.role'])
+            ->with(['shift.event', 'position.role'])
             ->orderBy('expressed_at', 'desc')
             ->get();
 
@@ -62,6 +62,10 @@ class ShiftInterestController extends Controller
         if (! $request->user()->can('shifts.dispatch')) {
             $visible = ShiftVisibility::scopeFor(Shift::where('id', $shift->id), $request->user())->exists();
             abort_unless($visible, 404);
+        }
+
+        if ($shift->staffing_mode === 'assign') {
+            return $this->error('This shift is filled by a dispatcher — it is not open for applications.', 422);
         }
 
         $data = $request->validate([

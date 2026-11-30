@@ -33,9 +33,24 @@ class WorkerAvailabilityController extends Controller
      * callers are unaffected. With `from` (and optionally `to`, defaults
      * to the same day), returns the dated rows in that inclusive range —
      * what worker-portal's weekly grid loads for the week on screen.
+     *
+     * The worker themself, users.manage, or shifts.dispatch — a dispatcher
+     * already sees every worker's availability through the directory
+     * (GET /workers, same permission), so refusing them here would only be
+     * inconsistent. Anyone else is refused: this used to be open to ANY
+     * logged-in user, so one worker could read another's schedule just by
+     * changing the id in the URL (the route comment promised "each of
+     * these checks self-or-admin internally"; this one didn't).
      */
     public function index(Request $request, User $user)
     {
+        abort_unless(
+            $request->user()->id === $user->id
+                || $request->user()->can('users.manage')
+                || $request->user()->can('shifts.dispatch'),
+            403
+        );
+
         $query = WorkerAvailability::where('worker_id', $user->id);
 
         if ($request->filled('from')) {
@@ -184,12 +199,17 @@ class WorkerAvailabilityController extends Controller
 
     /**
      * The worker's booked hours in an inclusive date range — what the
-     * availability editor locks. Self or users.manage, like writing.
+     * availability editor locks. Self or users.manage, like writing, plus
+     * shifts.dispatch: reading only, same as index() — the admin-panel
+     * Workers list shows a dispatcher a week at a glance, and "free but
+     * already booked" is exactly what they need to see there.
      */
     public function reserved(Request $request, User $user)
     {
         abort_unless(
-            $request->user()->id === $user->id || $request->user()->can('users.manage'),
+            $request->user()->id === $user->id
+                || $request->user()->can('users.manage')
+                || $request->user()->can('shifts.dispatch'),
             403
         );
 

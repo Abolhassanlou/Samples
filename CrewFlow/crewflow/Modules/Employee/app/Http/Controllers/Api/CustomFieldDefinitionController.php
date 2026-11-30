@@ -36,8 +36,9 @@ class CustomFieldDefinitionController extends Controller
         // Workers answering questions only need the active ones; an
         // admin managing the list wants to see everything, including
         // ones they've turned off.
+        // An internal question (visible_to_worker = false) is never sent to a worker.
         if (! $request->user()->can('users.manage')) {
-            $query->where('is_active', true);
+            $query->where('is_active', true)->where('visible_to_worker', true);
         }
 
         return $this->success(CustomFieldDefinitionResource::collection($query->get()));

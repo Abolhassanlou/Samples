@@ -14,7 +14,13 @@ class CustomFieldAnswer extends Model
         'custom_field_definition_id',
         'worker_id',
         'value',
+        'valid_until',
     ];
+
+    protected function casts(): array
+    {
+        return ['valid_until' => 'date'];
+    }
 
     public function fieldDefinition(): BelongsTo
     {

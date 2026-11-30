@@ -13,6 +13,8 @@ use Modules\Shift\Models\Event;
 use Modules\Shift\Models\Shift;
 use Modules\Shift\Models\ShiftInterest;
 use Modules\Shift\Models\ShiftPosition;
+use Modules\Shift\Services\ShiftCandidates;
+use Modules\Shift\Services\ShiftNotifier;
 use Modules\Shift\Services\WorkerEligibility;
 
 class AssignmentController extends Controller
@@ -28,6 +30,17 @@ class AssignmentController extends Controller
     }
 
     /**
+     * The "Find workers" list for a shift: every worker who could be assigned,
+     * how well they fit (qualifications, availability across the shift's hours,
+     * clashes with other bookings) and best matches first. See ShiftCandidates.
+     * Requires shifts.dispatch (route-level), like assigning itself.
+     */
+    public function candidates(Shift $shift)
+    {
+        return $this->success(ShiftCandidates::for($shift));
+    }
+
+    /**
      * A worker's own assignments across every shift — what the Jobs tab
      * uses to show "your upcoming work" alongside the browsable list of
      * open shifts. Self-scoped, no permission required beyond being
@@ -39,7 +52,7 @@ class AssignmentController extends Controller
     {
         $assignments = Assignment::where('worker_id', $request->user()->id)
             ->whereIn('status', ['pending_worker_confirmation', 'confirmed'])
-            ->with(['shift', 'position.role'])
+            ->with(['shift.event', 'position.role'])
             ->orderBy('assigned_at', 'desc')
             ->get();
 
@@ -65,6 +78,10 @@ class AssignmentController extends Controller
             'transport_amount' => ['nullable', 'numeric', 'min:0'],
         ]);
 
+        if ($shift->event?->visibility === Event::DRAFT) {
+            return $this->error('This shift belongs to a draft event — publish the event first (privately, to assign the people you pick, or publicly), then assign.', 422);
+        }
+
         if (! WorkerEligibility::isAssignable($data['worker_id'])) {
             return $this->error('This worker is not currently eligible for assignment — check their status, work authorization, and whether they have an active contract.', 422);
         }
@@ -89,6 +106,21 @@ class AssignmentController extends Controller
             return $this->error('This shift already has enough confirmed workers.', 422);
         }
 
+        // A `strict` shift holds assignments to its own requirements, the same way
+        // it already hides itself from workers who lack them. `warn` and `override`
+        // are the deliberate ways around that (see Shift::qualification_policy).
+        if ($shift->qualification_policy === 'strict') {
+            $missing = ShiftCandidates::missingQualifications($shift, $data['worker_id'], $position);
+
+            if ($missing) {
+                return $this->error(
+                    'This worker is missing a qualification this shift requires ('.implode(', ', $missing).'). '
+                    .'Set the shift\'s qualification policy to Warn or Override to assign them anyway.',
+                    422
+                );
+            }
+        }
+
         $existing = Assignment::where('shift_id', $shift->id)
             ->where('worker_id', $data['worker_id'])
             ->whereIn('status', ['pending_worker_confirmation', 'confirmed'])
@@ -98,24 +130,33 @@ class AssignmentController extends Controller
             return $this->error('This worker is already assigned to this shift.', 422);
         }
 
-        $assignment = Assignment::create([
-            'shift_id' => $shift->id,
-            'shift_position_id' => $position?->id,
-            'worker_id' => $data['worker_id'],
-            'assigned_by' => $request->user()->id,
-            'assigned_at' => now(),
-            'transport_amount' => $data['transport_amount'] ?? null,
-            'status' => 'pending_worker_confirmation',
-        ]);
+        // One row per (shift, worker) — the table is unique on that pair — and
+        // removing someone only marks the row `cancelled`. So putting the same
+        // worker back on the shift revives that row instead of inserting a
+        // duplicate (which the unique key rejects).
+        $assignment = Assignment::updateOrCreate(
+            ['shift_id' => $shift->id, 'worker_id' => $data['worker_id']],
+            [
+                'shift_position_id' => $position?->id,
+                'assigned_by' => $request->user()->id,
+                'assigned_at' => now(),
+                'transport_amount' => $data['transport_amount'] ?? null,
+                'status' => 'pending_worker_confirmation',
+                'confirmed_at' => null,
+                'change_note' => null,
+            ]
+        );
 
         ShiftInterest::where('shift_id', $shift->id)
             ->where('worker_id', $data['worker_id'])
             ->where('status', 'pending')
             ->update(['status' => 'converted']);
 
-        if ($shift->status === 'open') {
-            $shift->update(['status' => 'partially_filled']);
-        }
+        $shift->syncStatus();
+
+        // A revived row may carry reminders from the earlier stint.
+        $assignment->reminders()->delete();
+        app(ShiftNotifier::class)->assigned($assignment);
 
         if ($shift->event_id && $shift->event?->requires_contract) {
             $this->ensureAssignmentNotice($shift->event, $data['worker_id']);
@@ -171,10 +212,8 @@ class AssignmentController extends Controller
         // info once the worker has actually looked and re-confirmed.
         $assignment->update(['status' => 'confirmed', 'confirmed_at' => now(), 'change_note' => null]);
 
-        $shift = $assignment->shift;
-        if ($shift->isFull()) {
-            $shift->update(['status' => 'filled']);
-        }
+        $assignment->shift->syncStatus();
+        app(ShiftNotifier::class)->confirmed($assignment);
 
         return $this->success(new AssignmentResource($assignment), 'Assignment confirmed');
     }
@@ -197,10 +236,10 @@ class AssignmentController extends Controller
 
         $assignment->update(['status' => 'cancelled']);
 
-        $shift = $assignment->shift;
-        if ($shift->status === 'filled') {
-            $shift->update(['status' => 'partially_filled']);
-        }
+        // Re-derive the shift's status: back to open if nobody active is
+        // left, awaiting_confirmation / partially_filled otherwise.
+        $assignment->shift->syncStatus();
+        app(ShiftNotifier::class)->removed($assignment);
 
         return $this->success(null, 'Assignment cancelled');
     }

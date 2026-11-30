@@ -11,8 +11,10 @@ return new class extends Migration
         Schema::create('custom_field_definitions', function (Blueprint $table) {
             $table->id();
 
-            // personal_info | skill — which accordion section on the
-            // worker's profile this question appears under.
+            // personal_info | address | bank | skill — which section of the
+            // worker's profile this question appears under (see
+            // CustomFieldDefinition::CATEGORIES). A plain string, so adding a
+            // section never needs a migration.
             $table->string('category');
 
             // Stable identifier, e.g. "shoe_size" — never shown to

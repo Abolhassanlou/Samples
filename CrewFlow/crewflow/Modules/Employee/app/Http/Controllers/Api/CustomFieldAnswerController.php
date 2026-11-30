@@ -24,9 +24,14 @@ class CustomFieldAnswerController extends Controller
     {
         abort_unless($request->user()->id === $user->id || $request->user()->can('users.manage'), 403);
 
-        $answers = CustomFieldAnswer::where('worker_id', $user->id)->get();
+        $query = CustomFieldAnswer::where('worker_id', $user->id);
 
-        return $this->success(CustomFieldAnswerResource::collection($answers));
+        // A worker never gets their answers to internal questions.
+        if (! $request->user()->can('users.manage')) {
+            $query->whereHas('fieldDefinition', fn ($q) => $q->where('visible_to_worker', true));
+        }
+
+        return $this->success(CustomFieldAnswerResource::collection($query->get()));
     }
 
     /**
@@ -54,6 +59,7 @@ class CustomFieldAnswerController extends Controller
             'answers' => ['required', 'array'],
             'answers.*.custom_field_definition_id' => ['required', 'integer', 'exists:custom_field_definitions,id'],
             'answers.*.value' => ['nullable', 'string'],
+            'answers.*.valid_until' => ['nullable', 'date'],
         ]);
 
         $validator->after(function ($validator) use ($request) {
@@ -75,21 +81,65 @@ class CustomFieldAnswerController extends Controller
                     && $this->isBlank($definition->field_type, $answer['value'] ?? null)) {
                     $validator->errors()->add("answers.{$index}.value", "{$definition->label} is required.");
                 }
+
+                // An answer that lapses ("Driving licence: yes") needs its date.
+                if ($definition && $definition->has_expiry && $this->isPositive($definition->field_type, $answer['value'] ?? null)
+                    && empty($answer['valid_until'])) {
+                    $validator->errors()->add("answers.{$index}.valid_until", "{$definition->label}: enter the date it is valid until.");
+                }
             }
         });
 
         $data = $validator->validate();
 
+        $isStaff = $request->user()->can('users.manage');
+
+        $definitions = CustomFieldDefinition::whereIn('id', collect($data['answers'])->pluck('custom_field_definition_id'))
+            ->get()
+            ->keyBy('id');
+
         foreach ($data['answers'] as $answer) {
+            $definition = $definitions->get($answer['custom_field_definition_id']);
+
+            // Internal questions are the company's to answer — a worker's request
+            // can't write them (nor does the form ever send them).
+            if (! $isStaff && $definition && ! $definition->visible_to_worker) {
+                continue;
+            }
+
+            // The date is kept only while the answer is a real "yes" on a question
+            // that has an expiry — change the answer to "no" and it is cleared.
+            $validUntil = $definition?->has_expiry && $this->isPositive($definition->field_type, $answer['value'] ?? null)
+                ? ($answer['valid_until'] ?? null)
+                : null;
+
             CustomFieldAnswer::updateOrCreate(
                 ['custom_field_definition_id' => $answer['custom_field_definition_id'], 'worker_id' => $user->id],
-                ['value' => $answer['value'] ?? null]
+                ['value' => $answer['value'] ?? null, 'valid_until' => $validUntil]
             );
         }
 
-        $fresh = CustomFieldAnswer::where('worker_id', $user->id)->get();
+        $fresh = CustomFieldAnswer::where('worker_id', $user->id);
 
-        return $this->success(CustomFieldAnswerResource::collection($fresh), 'Answers saved');
+        if (! $isStaff) {
+            $fresh->whereHas('fieldDefinition', fn ($q) => $q->where('visible_to_worker', true));
+        }
+
+        return $this->success(CustomFieldAnswerResource::collection($fresh->get()), 'Answers saved');
+    }
+
+    /**
+     * Does the answer claim the thing the expiry belongs to? A boolean only when
+     * it is "true" ("Driving licence: no" has no date); anything else when it
+     * isn't blank.
+     */
+    private function isPositive(string $fieldType, ?string $value): bool
+    {
+        if ($fieldType === 'boolean') {
+            return $value === 'true';
+        }
+
+        return ! $this->isBlank($fieldType, $value);
     }
 
     /**
