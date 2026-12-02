@@ -10,10 +10,12 @@ const navItems = [
   { to: '/events', label: 'Event list', icon: 'events' },
   { to: '/event-settings', label: 'Event settings', icon: 'eventSettings' },
   { to: '/workers', label: 'Workers', icon: 'workers' },
+  { to: '/custom-fields', label: 'Worker settings', icon: 'customFields' },
+  { to: '/work-confirmations', label: 'Accounting', icon: 'workHours' },
+  { to: '/accounting-settings', label: 'Accounting settings', icon: 'eventSettings' },
   { to: '/chat', label: 'Chat', icon: 'chat' },
   { to: '/users', label: 'Users', icon: 'users' },
-  { to: '/roles', label: 'Roles', icon: 'roles' },
-  { to: '/custom-fields', label: 'Custom Fields', icon: 'customFields' },
+  { to: '/roles', label: 'User settings', icon: 'roles' },
 ]
 
 function handleLogout() {
@@ -88,6 +90,18 @@ function handleLogout() {
             <circle cx="9" cy="10.5" r="2.2" />
             <path d="M6.3 15.5c0-1.7 1.3-2.8 2.7-2.8s2.7 1.1 2.7 2.8" stroke-linecap="round" />
             <path d="M14.5 9.5h3.2M14.5 12.5h3.2M14.5 15.5h1.8" stroke-linecap="round" />
+          </svg>
+
+          <svg
+            v-else-if="item.icon === 'workHours'"
+            class="nav-icon"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.8"
+          >
+            <circle cx="12" cy="12" r="8.5" />
+            <path d="M12 7.5V12l3 1.9" stroke-linecap="round" stroke-linejoin="round" />
           </svg>
 
           <svg

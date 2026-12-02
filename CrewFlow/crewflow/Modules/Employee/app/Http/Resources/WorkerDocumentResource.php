@@ -15,9 +15,10 @@ class WorkerDocumentResource extends JsonResource
             'document_type' => $this->document_type,
             'file_path' => $this->file_path,
             'document_number' => $this->document_number,
-            'issued_at' => $this->issued_at,
+            // Plain "YYYY-MM-DD" (a Carbon date would serialise as a UTC timestamp and can show a day early).
+            'issued_at' => $this->issued_at?->toDateString(),
             'visa_type' => $this->visa_type,
-            'expires_at' => $this->expires_at,
+            'expires_at' => $this->expires_at?->toDateString(),
             'review_status' => $this->review_status,
             'reviewed_by' => $this->reviewed_by,
             'reviewed_at' => $this->reviewed_at,

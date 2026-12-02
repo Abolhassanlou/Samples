@@ -16,6 +16,8 @@ import ShiftsView from '@/views/ShiftsView.vue'
 import EventsView from '@/views/EventsView.vue'
 import EventDetailView from '@/views/EventDetailView.vue'
 import ChatView from '@/views/ChatView.vue'
+import WorkConfirmationsView from '@/views/WorkConfirmationsView.vue'
+import AccountingSettingsView from '@/views/AccountingSettingsView.vue'
 
 const router = createRouter({
   history: createWebHistory(import.meta.env.BASE_URL),
@@ -97,6 +99,16 @@ const router = createRouter({
       path: '/events/:id',
       name: 'event',
       component: EventDetailView,
+    },
+    {
+      path: '/work-confirmations',
+      name: 'work-confirmations',
+      component: WorkConfirmationsView,
+    },
+    {
+      path: '/accounting-settings',
+      name: 'accounting-settings',
+      component: AccountingSettingsView,
     },
     {
       path: '/chat',

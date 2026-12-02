@@ -51,8 +51,11 @@ class AssignmentController extends Controller
     public function mine(Request $request)
     {
         $assignments = Assignment::where('worker_id', $request->user()->id)
-            ->whereIn('status', ['pending_worker_confirmation', 'confirmed'])
+            // 'completed' stays on the list: the worker's finished jobs (with a work confirmation handed in) are still theirs.
+            ->whereIn('status', ['pending_worker_confirmation', 'confirmed', 'completed'])
             ->with(['shift.event', 'position.role'])
+            // So the worker's app can show "cancellation requested" instead of offering the button again.
+            ->withExists(['cancellationRequests as cancellation_requested' => fn ($q) => $q->where('status', 'pending')])
             ->orderBy('assigned_at', 'desc')
             ->get();
 
@@ -215,7 +218,58 @@ class AssignmentController extends Controller
         $assignment->shift->syncStatus();
         app(ShiftNotifier::class)->confirmed($assignment);
 
-        return $this->success(new AssignmentResource($assignment), 'Assignment confirmed');
+        // The worker can only be in one place: whatever else they asked for or were offered at the
+        // same time is dropped now that they have said yes to this one.
+        $released = $this->releaseOverlapping($assignment);
+
+        $message = $released ? "Assignment confirmed — {$released} overlapping request".($released === 1 ? '' : 's').' withdrawn' : 'Assignment confirmed';
+
+        return $this->success(new AssignmentResource($assignment), $message);
+    }
+
+    /**
+     * After a worker confirms a shift: their other interests (pending or waitlisted) and assignments still
+     * waiting for their confirmation on shifts that overlap in time are withdrawn / cancelled. Shifts at
+     * other hours the same day are not touched, and neither are assignments they already confirmed.
+     * No email goes out — the worker did this themselves by confirming.
+     *
+     * @return int how many requests were released
+     */
+    private function releaseOverlapping(Assignment $confirmed): int
+    {
+        $shift = $confirmed->shift;
+        if (! $shift || ! $shift->starts_at || ! $shift->ends_at) {
+            return 0;
+        }
+
+        $overlapping = fn ($q) => $q->where('id', '!=', $shift->id)
+            ->where('starts_at', '<', $shift->ends_at)
+            ->where('ends_at', '>', $shift->starts_at);
+
+        $count = 0;
+
+        ShiftInterest::where('worker_id', $confirmed->worker_id)
+            ->whereIn('status', ['pending', 'waitlisted'])
+            ->whereHas('shift', $overlapping)
+            ->get()
+            ->each(function (ShiftInterest $interest) use (&$count) {
+                $interest->update(['status' => 'withdrawn', 'withdrawn_at' => now()]);
+                $count++;
+            });
+
+        Assignment::where('worker_id', $confirmed->worker_id)
+            ->where('id', '!=', $confirmed->id)
+            ->where('status', 'pending_worker_confirmation')
+            ->whereHas('shift', $overlapping)
+            ->with('shift')
+            ->get()
+            ->each(function (Assignment $other) use (&$count) {
+                $other->update(['status' => 'cancelled']);
+                $other->shift->syncStatus(); // back to open if nobody else is on it
+                $count++;
+            });
+
+        return $count;
     }
 
     /**

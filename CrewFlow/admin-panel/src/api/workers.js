@@ -168,7 +168,15 @@ export function fetchWeeklyTemplate(userId) {
   return client.get(`users/${userId}/availability`).then((r) => r.data.data)
 }
 
-/** The qualifications a worker holds — { qualification_id, qualification_name, … }. */
+/**
+ * An admin confirms a worker's own claim (e.g. after seeing the licence) — from then on it
+ * counts for shifts. Only skills set to "needs confirmation" wait for this.
+ */
+export function verifyWorkerQualification(userId, workerQualificationId) {
+  return client.post(`users/${userId}/qualifications/${workerQualificationId}/verify`).then((r) => r.data.data)
+}
+
+/** The qualifications a worker holds — { qualification_id, qualification_name, custom_field_definition_id, awaiting_verification, … }. */
 export function fetchWorkerQualifications(userId) {
   return client.get(`users/${userId}/qualifications`).then((r) => r.data.data)
 }

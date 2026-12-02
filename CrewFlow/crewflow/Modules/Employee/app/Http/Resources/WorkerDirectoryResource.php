@@ -35,7 +35,7 @@ class WorkerDirectoryResource extends JsonResource
                 'is_marginal' => $activeContract->is_marginal,
                 'weekly_hours' => $activeContract->weekly_hours,
                 'is_permanent' => $activeContract->isPermanent(),
-                'end_date' => $activeContract->end_date?->toDateString(),
+                'end_date' => $activeContract->end_date,
             ] : null,
             'qualifications' => $this->validQualifications->map(fn ($wq) => [
                 'id' => $wq->qualification_id,

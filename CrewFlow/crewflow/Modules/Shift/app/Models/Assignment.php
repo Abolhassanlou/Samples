@@ -58,6 +58,12 @@ class Assignment extends Model
         return $this->hasMany(ShiftReminder::class);
     }
 
+    /** The worker's requests to be taken off this shift (see CancellationRequest). */
+    public function cancellationRequests(): HasMany
+    {
+        return $this->hasMany(CancellationRequest::class);
+    }
+
     public function worker(): BelongsTo
     {
         return $this->belongsTo(User::class, 'worker_id');

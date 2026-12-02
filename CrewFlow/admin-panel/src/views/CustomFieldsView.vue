@@ -27,9 +27,18 @@ const SECTIONS = [
 
 const TABS = [
   { key: 'questions', label: 'Questions', kind: 'field' },
-  { key: 'personal', label: 'Personal document types', kind: 'document' },
-  { key: 'work', label: 'Work document types', kind: 'document' },
+  { key: 'personal', label: 'Personal documents', kind: 'document' },
+  { key: 'certificates', label: 'Certificates', kind: 'document' },
+  { key: 'work', label: 'Work documents', kind: 'document' },
 ]
+
+// Where the worker finds each of these in their app, so the admin knows what changes on their side.
+const WHERE_WORKERS_SEE_IT = {
+  questions: 'Workers answer these in their app — under My info (Personal details, Address, Bank details) or under Skills, whichever section you pick for each question.',
+  personal: 'Workers upload these in their app under My info → Personal documents (photo, passport, ID, bank card, work permit …).',
+  certificates: 'Certificates you ask workers for (forklift licence, first aid, language certificate …). Workers upload them in their app under My info → Certificates. Tick "valid until" for one that runs out: the worker then also enters the date it is valid until.',
+  work: 'Extra files you ask workers for. Workers upload them in their app under Work documents (a section of its own, next to Skills).',
+}
 
 const activeTab = ref(TABS[0])
 const items = ref([]) // field questions, OR custom (editable) document types
@@ -44,6 +53,7 @@ const newOptionsText = ref('')
 const newIsRequired = ref(false)
 const newHasExpiry = ref(false)
 const newVisible = ref(true)
+const newRequiresVerification = ref(false)
 const newSection = ref(SECTIONS[0].key)
 const creating = ref(false)
 const createError = ref('')
@@ -56,6 +66,7 @@ const editOptionsText = ref('')
 const editIsRequired = ref(false)
 const editHasExpiry = ref(false)
 const editVisible = ref(true)
+const editRequiresVerification = ref(false)
 const editSection = ref(SECTIONS[0].key)
 const saving = ref(false)
 const editError = ref('')
@@ -74,7 +85,8 @@ async function loadItems() {
         fetchFixedDocumentTypes(activeTab.value.key),
         fetchCustomDocumentTypes(activeTab.value.key),
       ])
-      fixedItems.value = fixed
+      // "Certificate" / "Other" are no longer part of the worker's Work documents (hours and job agreements have their own lists).
+      fixedItems.value = fixed.filter((t) => !(activeTab.value.key === 'work' && ['certificate', 'other'].includes(t.key)))
       items.value = custom
     }
   } catch (error) {
@@ -140,12 +152,14 @@ async function handleCreate() {
         is_required: newIsRequired.value,
         has_expiry: newHasExpiry.value,
         visible_to_worker: newVisible.value,
+        requires_verification: newSection.value === 'skill' && newRequiresVerification.value,
       })
     } else {
       await createCustomDocumentType({
         category: activeTab.value.key,
         key,
         label: newLabel.value.trim(),
+        ...(activeTab.value.key === 'certificates' ? { has_expiry: newHasExpiry.value } : {}),
       })
     }
 
@@ -155,6 +169,7 @@ async function handleCreate() {
     newIsRequired.value = false
     newHasExpiry.value = false
     newVisible.value = true
+    newRequiresVerification.value = false
     await loadItems()
   } catch (error) {
     // Surfaced so a rejected create (e.g. a validation error) is
@@ -215,6 +230,7 @@ function startEdit(item) {
   editIsRequired.value = !!item.is_required
   editHasExpiry.value = !!item.has_expiry
   editVisible.value = item.visible_to_worker !== false
+  editRequiresVerification.value = !!item.requires_verification
   editSection.value = SECTIONS.some((section) => section.key === item.category) ? item.category : SECTIONS[0].key
 }
 
@@ -240,9 +256,13 @@ async function saveEdit(item) {
         is_required: editIsRequired.value,
         has_expiry: editHasExpiry.value,
         visible_to_worker: editVisible.value,
+        requires_verification: editSection.value === 'skill' && editRequiresVerification.value,
       })
     } else {
-      await updateCustomDocumentType(item.id, { label: editLabel.value.trim() })
+      await updateCustomDocumentType(item.id, {
+        label: editLabel.value.trim(),
+        ...(activeTab.value.key === 'certificates' ? { has_expiry: editHasExpiry.value } : {}),
+      })
     }
 
     editingId.value = null
@@ -268,7 +288,7 @@ async function saveEdit(item) {
 async function handleDelete(item) {
   const warning =
     activeTab.value.kind === 'field'
-      ? `Delete "${item.label}" permanently? This also deletes every worker's answer to it. This can't be undone — consider Disable instead if you just want to stop asking it.`
+      ? `Delete "${item.label}" permanently? This also deletes every worker's answer to it${item.category === 'skill' ? ', and removes it as a requirement from every shift that asks for it' : ''}. This can't be undone — consider Disable instead if you just want to stop asking it.`
       : `Delete "${item.label}" permanently? This can't be undone.`
 
   if (!window.confirm(warning)) return
@@ -284,12 +304,12 @@ async function handleDelete(item) {
 
 <template>
   <AppShell>
-    <h1 class="page-title">Custom fields</h1>
+    <h1 class="page-title">Worker settings</h1>
     <p class="page-lead">
-      Define the questions and document types workers see on their profile. Each question
-      is shown in the section you pick — Personal details, Address, Bank details or Skills. For document
-      types, every company also gets a built-in baseline (photo, passport, bank card, and
-      more) shown below, read-only — this page is for what your company adds on top.
+      What you define once for every worker: the extra questions and the documents they provide. The tabs follow the worker's app:
+      <strong>My info</strong> (Personal details, Address, Bank details, Personal documents, Certificates, Contracts), <strong>Skills</strong> and
+      <strong>Work documents</strong>. Built-in documents are listed read-only (you can hide the ones you don't use); this page is for what your
+      company adds on top.
     </p>
 
     <div class="tabs">
@@ -303,6 +323,13 @@ async function handleDelete(item) {
         {{ tab.label }}
       </button>
     </div>
+
+    <p class="where-note">{{ WHERE_WORKERS_SEE_IT[activeTab.key] }}</p>
+    <ul v-if="activeTab.key === 'work'" class="where-list">
+      <li><strong>Work confirmations</strong> — set up automatically: after a shift the worker hands in start, end and break plus the confirmation signed by the client. You approve (or correct) it under <strong>Work hours</strong> in the menu.</li>
+      <li><strong>Job agreements</strong> — set up automatically: assignment notices and job contracts the worker signs. The employment contract is separate, under My info → Contracts.</li>
+      <li><strong>Extra files</strong> — whatever you add below.</li>
+    </ul>
 
     <section class="panel">
       <p v-if="loading" class="loading-note">Loading…</p>
@@ -338,7 +365,10 @@ async function handleDelete(item) {
         </template>
 
         <template v-for="group in groups" :key="group.key">
-        <h3 v-if="group.label" class="section-heading group-heading">{{ group.label }}</h3>
+        <h3 v-if="group.label" class="section-heading group-heading">
+          {{ group.label }}
+          <span v-if="group.key !== 'other'" class="group-where">— worker sees it {{ group.key === 'skill' ? 'under Skills' : `in My info → ${group.label}` }}</span>
+        </h3>
         <div v-for="item in group.items" :key="item.id" class="item-row-wrapper">
           <div class="item-row">
             <div>
@@ -348,6 +378,7 @@ async function handleDelete(item) {
               <span v-if="item.is_required" class="required-badge">Required</span>
               <span v-if="item.has_expiry" class="required-badge required-badge--expiry">Valid-until date</span>
               <span v-if="item.visible_to_worker === false" class="required-badge required-badge--internal">Internal only</span>
+              <span v-if="item.category === 'skill' && item.requires_verification" class="required-badge required-badge--expiry">Needs your confirmation</span>
             </div>
             <div class="item-actions">
               <button class="toggle-button" @click="toggleActive(item)">
@@ -367,7 +398,7 @@ async function handleDelete(item) {
                 <input v-model="editLabel" type="text" class="field-input" />
               </label>
               <label v-if="activeTab.kind === 'field'" class="field">
-                <span class="field-label">Shown in</span>
+                <span class="field-label">Shown in (worker's app)</span>
                 <select v-model="editSection" class="field-input">
                   <option v-for="section in SECTIONS" :key="section.key" :value="section.key">{{ section.label }}</option>
                 </select>
@@ -403,9 +434,19 @@ async function handleDelete(item) {
               Visible to the worker — untick for an <strong>internal</strong> question only your company sees and fills in
             </label>
 
+            <label v-if="activeTab.key === 'certificates'" class="required-checkbox">
+              <input type="checkbox" v-model="editHasExpiry" />
+              Ask for a "valid until" date — for a certificate that runs out
+            </label>
+
             <label v-if="activeTab.kind === 'field'" class="required-checkbox">
               <input type="checkbox" v-model="editHasExpiry" />
               Ask for a "valid until" date — for something that lapses, like a driving licence
+            </label>
+
+            <label v-if="activeTab.kind === 'field' && editSection === 'skill' && editVisible" class="required-checkbox">
+              <input type="checkbox" v-model="editRequiresVerification" />
+              Needs my confirmation — the worker's "yes" only counts for shifts after I press Confirm on their page
             </label>
 
             <p v-if="editError" class="create-error" role="alert">{{ editError }}</p>
@@ -423,14 +464,14 @@ async function handleDelete(item) {
           <div class="field-grid">
             <label class="field">
               <span class="field-label">Label</span>
-              <input v-model="newLabel" type="text" class="field-input" placeholder="e.g. Shoe size" />
+              <input v-model="newLabel" type="text" class="field-input" :placeholder="activeTab.kind === 'field' ? 'e.g. Shoe size' : (activeTab.key === 'certificates' ? 'e.g. Forklift licence' : 'e.g. Vaccination card')" />
             </label>
             <label class="field">
               <span class="field-label">Key (optional — auto-generated from label)</span>
               <input v-model="newKey" type="text" class="field-input" placeholder="shoe_size" />
             </label>
             <label v-if="activeTab.kind === 'field'" class="field">
-              <span class="field-label">Shown in</span>
+              <span class="field-label">Shown in (worker's app)</span>
               <select v-model="newSection" class="field-input">
                 <option v-for="section in SECTIONS" :key="section.key" :value="section.key">{{ section.label }}</option>
               </select>
@@ -466,10 +507,24 @@ async function handleDelete(item) {
             Visible to the worker — untick for an <strong>internal</strong> question only your company sees and fills in
           </label>
 
+          <label v-if="activeTab.key === 'certificates'" class="required-checkbox">
+            <input type="checkbox" v-model="newHasExpiry" />
+            Ask for a "valid until" date — for a certificate that runs out
+          </label>
+
           <label v-if="activeTab.kind === 'field'" class="required-checkbox">
             <input type="checkbox" v-model="newHasExpiry" />
             Ask for a "valid until" date — for something that lapses, like a driving licence
           </label>
+
+          <label v-if="activeTab.kind === 'field' && newSection === 'skill' && newVisible" class="required-checkbox">
+            <input type="checkbox" v-model="newRequiresVerification" />
+            Needs my confirmation — the worker's "yes" only counts for shifts after I press Confirm on their page
+          </label>
+          <p v-if="activeTab.kind === 'field' && newSection === 'skill'" class="skill-hint">
+            A skill is also a requirement you can set on a shift: it appears under "Required qualifications" in events, and
+            workers who answered it (and, if asked, are confirmed) count as qualified.
+          </p>
 
           <p v-if="createError" class="create-error" role="alert">{{ createError }}</p>
 
@@ -614,6 +669,31 @@ async function handleDelete(item) {
   cursor: default;
 }
 
+.where-note {
+  margin: 0 0 0.9rem;
+  max-width: 70ch;
+  font-size: 0.88rem;
+  color: var(--color-slate);
+}
+
+.where-list {
+  margin: 0 0 1rem;
+  padding-left: 1.2rem;
+  max-width: 70ch;
+  font-size: 0.86rem;
+  line-height: 1.5;
+  color: var(--color-slate);
+}
+
+.group-where {
+  margin-left: 0.4rem;
+  font-size: 0.78rem;
+  font-weight: 500;
+  text-transform: none;
+  letter-spacing: 0;
+  color: var(--color-slate);
+}
+
 .fixed-hint {
   font-size: 0.78rem;
   color: var(--color-slate);
@@ -637,6 +717,13 @@ async function handleDelete(item) {
   padding: 0.1rem 0.5rem;
   border-radius: 999px;
   margin-right: 0.6rem;
+}
+
+.skill-hint {
+  margin: 0.2rem 0 0.8rem;
+  max-width: 62ch;
+  font-size: 0.85rem;
+  color: var(--color-slate);
 }
 
 .required-badge.required-badge--internal {

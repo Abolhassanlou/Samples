@@ -4,15 +4,37 @@
 // worker) there is an Edit, because the company is the one who fills it in.
 import { ref, computed } from 'vue'
 import { saveWorkerAnswers } from '@/api/customFields'
+import { verifyWorkerQualification } from '@/api/workers'
 import { formatAnswer, isAnswered, validityFor, formatDay, answerFor } from '@/utils/customAnswers'
 
 const props = defineProps({
   field: { type: Object, required: true }, // CustomFieldDefinition
   answers: { type: Array, required: true }, // all of the worker's answers
   userId: { type: [String, Number], required: true },
+  // The worker's qualifications — a Skills answer is also their claim to the qualification of the
+  // same name, which may wait here for the admin's confirmation before it counts for shifts.
+  qualifications: { type: Array, default: () => [] },
 })
 
-const emit = defineEmits(['updated'])
+const emit = defineEmits(['updated', 'verified'])
+
+const claim = computed(() => props.qualifications.find((q) => q.custom_field_definition_id === props.field.id) || null)
+const waiting = computed(() => answered.value && !!claim.value && claim.value.awaiting_verification && !claim.value.is_expired)
+const confirming = ref(false)
+const confirmError = ref('')
+
+async function confirmClaim() {
+  confirming.value = true
+  confirmError.value = ''
+  try {
+    await verifyWorkerQualification(props.userId, claim.value.id)
+    emit('verified')
+  } catch (e) {
+    confirmError.value = e.response?.data?.message || 'Could not confirm. Try again.'
+  } finally {
+    confirming.value = false
+  }
+}
 
 const internal = computed(() => props.field.visible_to_worker === false)
 const answered = computed(() => isAnswered(props.field, props.answers))
@@ -107,7 +129,12 @@ async function save() {
         <span v-else-if="field.is_required" class="skill-value--missing">Required — not answered yet</span>
         <template v-else>—</template>
         <button v-if="internal" class="edit-link" @click="startEdit">Edit</button>
+        <template v-if="waiting">
+          <span class="q-badge q-badge--wait" title="This skill needs your confirmation before it counts for shifts">Waiting for your confirmation</span>
+          <button class="edit-link" :disabled="confirming" @click="confirmClaim">{{ confirming ? 'Confirming…' : 'Confirm' }}</button>
+        </template>
       </span>
+      <p v-if="confirmError" class="ed-error" role="alert">{{ confirmError }}</p>
     </div>
 
     <div v-if="editing" class="editor">
@@ -208,6 +235,11 @@ async function save() {
   border-radius: 999px;
   background: rgba(76, 139, 108, 0.14);
   color: var(--color-green);
+}
+
+.q-badge--wait {
+  background: rgba(214, 158, 46, 0.16);
+  color: var(--color-amber-dark);
 }
 
 .q-badge--expired {

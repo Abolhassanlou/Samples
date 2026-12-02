@@ -3,6 +3,13 @@ import { ref, onMounted } from 'vue'
 import { useAuthStore } from '@/stores/auth'
 import { fetchContracts, signContract, downloadContract } from '@/api/contracts'
 
+const props = defineProps({
+  // 'main'  = the worker's own employment contract with the company (My info → Contracts)
+  // 'job'   = agreements tied to taking a job: assignment notices, per-event work contracts
+  //           (Work documents → Job agreements)
+  group: { type: String, default: 'main' },
+})
+
 const auth = useAuthStore()
 
 const contracts = ref([])
@@ -16,9 +23,13 @@ const CONTRACT_TYPE_LABELS = {
   assignment_notice: 'Überlassungsmitteilung',
 }
 
+const MAIN_TYPES = ['employment_contract', 'free_service_contract']
+const emptyText = props.group === 'job' ? 'No job agreements yet.' : 'No contracts yet.'
+
 async function loadContracts() {
   loading.value = true
-  contracts.value = await fetchContracts(auth.user.id)
+  const all = await fetchContracts(auth.user.id)
+  contracts.value = all.filter((c) => MAIN_TYPES.includes(c.contract_type) === (props.group === 'main'))
   loading.value = false
 }
 
@@ -77,7 +88,7 @@ function handleDownload(contract) {
         </div>
       </div>
 
-      <p v-if="contracts.length === 0" class="coming-soon">No contracts yet.</p>
+      <p v-if="contracts.length === 0" class="coming-soon">{{ emptyText }}</p>
     </template>
   </div>
 </template>

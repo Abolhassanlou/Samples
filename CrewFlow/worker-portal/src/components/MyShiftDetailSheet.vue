@@ -2,7 +2,8 @@
 import { ref, computed, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { useAuthStore } from '@/stores/auth'
-import { withdrawInterest, confirmAssignment, requestCancellation, fetchMyTeams } from '@/api/shifts'
+import { withdrawInterest, confirmAssignment, fetchMyTeams } from '@/api/shifts'
+import CancelRequestSheet from '@/components/CancelRequestSheet.vue'
 
 const props = defineProps({
   item: { type: Object, default: null }, // { kind: 'interest'|'assignment', shift, ...fields } | null
@@ -112,18 +113,16 @@ async function handleConfirm() {
   }
 }
 
-async function handleRequestCancellation() {
-  busyKey.value = 'cancel'
-  actionError.value = ''
-  try {
-    await requestCancellation(props.item.id)
-    emit('updated')
-    emit('close')
-  } catch (error) {
-    actionError.value = error.response?.data?.message || 'Could not request cancellation. Please try again.'
-  } finally {
-    busyKey.value = null
-  }
+// A shift that has already started can no longer be called off.
+const hasStarted = computed(() => !!props.item?.shift?.starts_at && new Date(props.item.shift.starts_at) <= new Date())
+
+// "I can't come" opens a small form (a reason from a list, or written) — the request is sent from there.
+const showCancel = ref(false)
+
+function handleCancelSent() {
+  showCancel.value = false
+  emit('updated')
+  emit('close')
 }
 </script>
 
@@ -219,15 +218,19 @@ async function handleRequestCancellation() {
           {{ busyKey === 'confirm' ? 'Confirming…' : 'Confirm' }}
         </button>
         <button
-          v-if="item.kind === 'assignment' && item.status === 'confirmed'"
+          v-if="item.kind === 'assignment' && item.status === 'confirmed' && !item.cancellation_requested && !hasStarted"
           class="sheet-button sheet-button--danger"
-          :disabled="busyKey === 'cancel'"
-          @click="handleRequestCancellation"
+          @click="showCancel = true"
         >
-          {{ busyKey === 'cancel' ? 'Requesting…' : 'Request cancellation' }}
+          I can't come
         </button>
+        <p v-if="item.kind === 'assignment' && item.cancellation_requested" class="status-badge status-badge--pending">
+          Cancellation requested — waiting for the company
+        </p>
       </div>
     </div>
+
+    <CancelRequestSheet :item="showCancel ? item : null" @close="showCancel = false" @sent="handleCancelSent" />
   </div>
 </template>
 

@@ -18,6 +18,11 @@ class QualificationResource extends JsonResource
             'filled_by' => $this->filled_by,
             'visible_to_worker' => (bool) $this->visible_to_worker,
             'requires_verification' => (bool) $this->requires_verification,
+            // Set when the qualification is a Skills question from Worker settings.
+            'custom_field_definition_id' => $this->custom_field_definition_id,
+            // Set on a sub-branch of a skill ("Mathematic: Algebra"): the main skill's qualification and the option.
+            'parent_qualification_id' => $this->parent_qualification_id,
+            'option_value' => $this->option_value,
         ];
     }
 }

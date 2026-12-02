@@ -16,6 +16,9 @@ class Qualification extends Model
         'filled_by',
         'visible_to_worker',
         'requires_verification',
+        'custom_field_definition_id',
+        'parent_qualification_id',
+        'option_value',
     ];
 
     protected function casts(): array

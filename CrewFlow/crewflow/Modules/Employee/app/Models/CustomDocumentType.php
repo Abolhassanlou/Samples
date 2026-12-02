@@ -11,6 +11,9 @@ use Illuminate\Database\Eloquent\Model;
  * replaces the baseline, only extends it. `category` slots it into
  * either the "My info" personal-documents list or the top-level
  * "Documents" (work-related) list, same split as the fixed baseline.
+ * A third category, "certificates" (shown under My info → Certificates), is for
+ * certificates the company asks for; with `has_expiry` the worker also enters
+ * the date it is valid until.
  */
 class CustomDocumentType extends Model
 {
@@ -20,6 +23,7 @@ class CustomDocumentType extends Model
         'category',
         'key',
         'label',
+        'has_expiry',
         'sort_order',
         'is_active',
     ];
@@ -28,6 +32,7 @@ class CustomDocumentType extends Model
     {
         return [
             'is_active' => 'boolean',
+            'has_expiry' => 'boolean',
         ];
     }
 }

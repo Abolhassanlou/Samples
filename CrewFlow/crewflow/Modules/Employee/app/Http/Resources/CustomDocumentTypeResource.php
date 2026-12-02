@@ -14,6 +14,7 @@ class CustomDocumentTypeResource extends JsonResource
             'category' => $this->category,
             'key' => $this->key,
             'label' => $this->label,
+            'has_expiry' => (bool) $this->has_expiry,
             'sort_order' => $this->sort_order,
             'is_active' => $this->is_active,
         ];

@@ -7,6 +7,7 @@ import ResetPasswordView from '@/views/ResetPasswordView.vue'
 import HomeView from '@/views/HomeView.vue'
 import JobsView from '@/views/JobsView.vue'
 import CalendarView from '@/views/CalendarView.vue'
+import HoursView from '@/views/HoursView.vue'
 import ChatView from '@/views/ChatView.vue'
 import ProfileView from '@/views/ProfileView.vue'
 
@@ -51,6 +52,11 @@ const router = createRouter({
       path: '/calendar',
       name: 'calendar',
       component: CalendarView,
+    },
+    {
+      path: '/hours',
+      name: 'hours',
+      component: HoursView,
     },
     {
       path: '/chat',

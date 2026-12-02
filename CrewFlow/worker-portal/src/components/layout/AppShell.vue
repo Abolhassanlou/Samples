@@ -5,6 +5,7 @@ const tabs = [
   { to: '/', label: 'Home', icon: 'home' },
   { to: '/jobs', label: 'Jobs', icon: 'jobs' },
   { to: '/calendar', label: 'Calendar', icon: 'calendar' },
+  { to: '/hours', label: 'Hours', icon: 'hours' },
   { to: '/chat', label: 'Chat', icon: 'chat' },
   { to: '/profile', label: 'Profile', icon: 'profile' },
 ]
@@ -59,6 +60,18 @@ const tabs = [
           <rect x="3.5" y="5" width="17" height="15" rx="1.8" />
           <path d="M3.5 9.5h17" stroke-linecap="round" />
           <path d="M8 3.5v3M16 3.5v3" stroke-linecap="round" />
+        </svg>
+
+        <svg
+          v-else-if="tab.icon === 'hours'"
+          class="tab-icon"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="1.8"
+        >
+          <circle cx="12" cy="12" r="8.5" />
+          <path d="M12 7.5V12l3 1.9" stroke-linecap="round" stroke-linejoin="round" />
         </svg>
 
         <svg

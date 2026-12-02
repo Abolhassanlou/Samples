@@ -1,12 +1,15 @@
 <script setup>
 // Event settings — what a company defines once and then reuses in every event.
-// For now: the roles ("Waiter", "Bartender", "Driver" …). In an event you pick a role,
+// Skills first: what workers can be asked for, each with its branches ("Mathematic" → "Algebra",
+// "Geometry"). In an event you can require a whole skill or just one branch of it.
+// Then the roles ("Waiter", "Bartender", "Driver" …): in an event you pick a role,
 // say how many people you need and from when to when; each role has its own hours.
-import { ref, computed, onMounted } from 'vue'
+import { ref, reactive, computed, onMounted } from 'vue'
 import AppShell from '@/components/layout/AppShell.vue'
 import ConfirmDialog from '@/components/ConfirmDialog.vue'
 import { askConfirm } from '@/utils/confirm'
 import { fetchCompanySettings, updateCompanySettings } from '@/api/companySettings'
+import { fetchCustomFields, createCustomField, updateCustomField, deleteCustomField } from '@/api/customFields'
 import { shiftRoles, shiftRolesLoaded, loadShiftRoles, addShiftRole, renameShiftRole, removeShiftRole, roleError } from '@/utils/shiftRoles'
 
 const loadError = ref('')
@@ -77,7 +80,173 @@ async function saveRetention() {
   }
 }
 
+// ── Skills ───────────────────────────────────────────────────────────────────
+// A skill is a Skills question of Worker settings (the worker answers it in their profile). A choice
+// list's options are its branches. Expiry, "visible to the worker" and "needs your confirmation" stay in
+// Worker settings → Skills.
+const SKILL_TYPES = [
+  { value: 'multi_select', label: 'With branches — worker can pick several' },
+  { value: 'select', label: 'With branches — worker picks one' },
+  { value: 'boolean', label: 'Plain skill — yes / no' },
+]
+const OTHER_TYPES = { text: 'Text', number: 'Number', date: 'Date' }
+
+const skills = ref([])
+const skillsLoaded = ref(false)
+const skillError = ref('')
+const skillBusy = ref(false)
+const newSkillName = ref('')
+const newSkillType = ref('multi_select')
+const newSkillBranches = ref('')
+const branchDrafts = reactive({})
+
+const newHasBranches = computed(() => newSkillType.value !== 'boolean')
+const hasBranches = (skill) => skill.field_type === 'select' || skill.field_type === 'multi_select'
+const isSwitchable = (skill) => hasBranches(skill) || skill.field_type === 'boolean'
+
+function skillMessage(e) {
+  const fieldErrors = e?.response?.data?.errors
+  if (fieldErrors) return Object.values(fieldErrors).flat().join(' ')
+  return e?.response?.data?.message || 'Could not save. Check your connection and try again.'
+}
+
+async function loadSkills() {
+  try {
+    skills.value = await fetchCustomFields('skill')
+    skillError.value = ''
+  } catch {
+    skillError.value = 'Could not load the skills. Check your connection and try again.'
+  } finally {
+    skillsLoaded.value = true
+  }
+}
+
+function replaceSkill(updated) {
+  skills.value = skills.value.map((s) => (s.id === updated.id ? updated : s))
+}
+
+function splitBranches(text) {
+  const seen = new Set()
+  return String(text || '')
+    .split(',')
+    .map((o) => o.trim())
+    .filter((o) => {
+      const k = o.toLowerCase()
+      if (!o || seen.has(k)) return false
+      seen.add(k)
+      return true
+    })
+}
+
+function slugify(label) {
+  return label.trim().toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '') || 'skill'
+}
+
+async function addSkill() {
+  const label = newSkillName.value.trim()
+  if (!label || skillBusy.value) return
+  skillBusy.value = true
+  skillError.value = ''
+  const base = {
+    category: 'skill',
+    label,
+    field_type: newSkillType.value,
+    options: newHasBranches.value ? splitBranches(newSkillBranches.value) : null,
+    is_required: false,
+    has_expiry: false,
+    visible_to_worker: true,
+    requires_verification: false,
+  }
+  try {
+    try {
+      await createCustomField({ ...base, key: slugify(label) })
+    } catch (e) {
+      // The key is taken (a deleted or similar question) — try again with a suffix.
+      if (e?.response?.status !== 422) throw e
+      await createCustomField({ ...base, key: `${slugify(label)}_${Date.now().toString(36).slice(-4)}` })
+    }
+    newSkillName.value = ''
+    newSkillBranches.value = ''
+    await loadSkills()
+  } catch (e) {
+    skillError.value = skillMessage(e)
+  } finally {
+    skillBusy.value = false
+  }
+}
+
+async function patchSkill(skill, patch) {
+  skillError.value = ''
+  try {
+    replaceSkill(await updateCustomField(skill.id, patch))
+    return true
+  } catch (e) {
+    skillError.value = skillMessage(e)
+    await loadSkills()
+    return false
+  }
+}
+
+async function renameSkill(skill, value) {
+  const clean = String(value ?? '').trim()
+  if (!clean || clean === skill.label) return
+  await patchSkill(skill, { label: clean })
+}
+
+async function changeSkillType(skill, type) {
+  if (type === skill.field_type) return
+  if (type === 'boolean' && (skill.options || []).length) {
+    const ok = await askConfirm({
+      title: `Make “${skill.label}” a plain yes / no skill?`,
+      message: 'Its branches are removed, and events that ask for one of them lose that requirement.',
+      confirmLabel: 'Yes, remove the branches',
+    })
+    if (!ok) {
+      await loadSkills() // puts the dropdown back
+      return
+    }
+  }
+  await patchSkill(skill, { field_type: type, options: type === 'boolean' ? null : skill.options || [] })
+}
+
+async function addBranches(skill) {
+  const typed = splitBranches(branchDrafts[skill.id])
+  if (!typed.length) return
+  const have = new Set((skill.options || []).map((o) => o.toLowerCase()))
+  const fresh = typed.filter((o) => !have.has(o.toLowerCase()))
+  branchDrafts[skill.id] = ''
+  if (!fresh.length) return
+  await patchSkill(skill, { options: [...(skill.options || []), ...fresh] })
+}
+
+async function removeBranch(skill, option) {
+  const ok = await askConfirm({
+    title: `Remove the branch “${option}”?`,
+    message: `Events that ask for “${skill.label}: ${option}” lose that requirement, and workers lose it as a recorded skill. Their answer in the profile is not touched.`,
+    confirmLabel: 'Yes, remove it',
+  })
+  if (!ok) return
+  await patchSkill(skill, { options: (skill.options || []).filter((o) => o !== option) })
+}
+
+async function removeSkill(skill) {
+  const ok = await askConfirm({
+    title: `Delete the skill “${skill.label}”?`,
+    message: 'Every worker’s answer to it is deleted, and events that ask for it (or one of its branches) lose that requirement. This can’t be undone.',
+    confirmLabel: 'Yes, delete the skill',
+  })
+  if (!ok) return
+  skillError.value = ''
+  try {
+    await deleteCustomField(skill.id)
+    skills.value = skills.value.filter((s) => s.id !== skill.id)
+  } catch (e) {
+    skillError.value = skillMessage(e)
+  }
+}
+
 onMounted(async () => {
+  loadSkills()
   await loadShiftRoles(true)
   if (!shiftRolesLoaded.value) loadError.value = 'Could not load the roles. Check your connection and try again.'
   try {
@@ -145,9 +314,60 @@ async function remove(role) {
     <h1 class="page-title">Event settings</h1>
     <p class="page-lead">What you define once and reuse in every event.</p>
 
-    <p v-if="loadError" class="error-banner" role="alert">{{ loadError }}</p>
+    <section class="panel">
+      <h2 class="section-title">Skills</h2>
+      <p class="section-lead">
+        What you can ask workers for. Give a skill branches (for example <strong>Mathematic</strong> →
+        Algebra, Geometry) and an event can require the whole skill or just one branch of it. Workers tick
+        their branches in their profile under Skills.
+      </p>
 
-    <section v-else class="panel">
+      <form class="add-row" @submit.prevent="addSkill">
+        <input v-model="newSkillName" type="text" class="field-input add-name" maxlength="255" placeholder="New skill, e.g. Mathematic" aria-label="New skill name" />
+        <select v-model="newSkillType" class="field-input" aria-label="Kind of skill">
+          <option v-for="t in SKILL_TYPES" :key="t.value" :value="t.value">{{ t.label }}</option>
+        </select>
+        <input v-if="newHasBranches" v-model="newSkillBranches" type="text" class="field-input add-description" placeholder="Branches, separated by commas (optional)" aria-label="Branches" />
+        <button type="submit" class="primary" :disabled="!newSkillName.trim() || skillBusy">Add skill</button>
+      </form>
+
+      <p v-if="skillError" class="error-line" role="alert">{{ skillError }}</p>
+
+      <ul v-if="skills.length" class="skills">
+        <li v-for="skill in skills" :key="skill.id" class="skill" :class="{ 'skill--off': !skill.is_active }">
+          <div class="skill-head">
+            <input class="role-name" type="text" :value="skill.label" maxlength="255" aria-label="Skill name" @change="renameSkill(skill, $event.target.value)" />
+            <select v-if="isSwitchable(skill)" class="field-input skill-type" :value="skill.field_type" aria-label="Kind of skill" @change="changeSkillType(skill, $event.target.value)">
+              <option v-for="t in SKILL_TYPES" :key="t.value" :value="t.value">{{ t.label }}</option>
+            </select>
+            <span v-else class="role-used">{{ OTHER_TYPES[skill.field_type] || skill.field_type }} answer — change it in Worker settings</span>
+            <span v-if="!skill.is_active" class="off-badge">Switched off</span>
+            <button type="button" class="delete" @click="removeSkill(skill)">Delete</button>
+          </div>
+
+          <div v-if="hasBranches(skill)" class="branches">
+            <span v-for="option in skill.options || []" :key="option" class="branch">
+              {{ option }}
+              <button type="button" class="branch-x" :aria-label="`Remove ${option}`" @click="removeBranch(skill, option)">×</button>
+            </span>
+            <form class="branch-add" @submit.prevent="addBranches(skill)">
+              <input v-model="branchDrafts[skill.id]" type="text" class="branch-input" placeholder="+ branch, e.g. Algebra" aria-label="New branch" />
+            </form>
+          </div>
+        </li>
+      </ul>
+      <p v-else-if="skillsLoaded && !skillError" class="empty">No skills yet — add your first one above.</p>
+      <p v-else-if="!skillsLoaded" class="empty">Loading…</p>
+
+      <p class="section-lead skills-note">
+        Needs an expiry date, an admin’s confirmation, or should stay internal? Set that in
+        <RouterLink to="/custom-fields">Worker settings → Skills</RouterLink>.
+      </p>
+    </section>
+
+    <p v-if="loadError" class="error-banner panel--next" role="alert">{{ loadError }}</p>
+
+    <section v-else class="panel panel--next">
       <h2 class="section-title">Roles</h2>
       <p class="section-lead">
         The roles your company puts workers in. When you create an event you pick a role, say how many people you
@@ -419,6 +639,95 @@ async function remove(role) {
   font-weight: 600;
   color: var(--color-danger);
   cursor: pointer;
+}
+
+.skills {
+  list-style: none;
+  margin: 1.2rem 0 0;
+  padding: 0;
+}
+
+.skill {
+  padding: 0.7rem 0;
+  border-top: 1px solid var(--color-line);
+}
+
+.skill--off .role-name {
+  color: var(--color-slate);
+}
+
+.skill-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.6rem;
+}
+
+.skill-type {
+  flex: 0 1 18rem;
+  padding: 0.35rem 0.5rem;
+  font-size: 0.85rem;
+}
+
+.off-badge {
+  padding: 0.1rem 0.5rem;
+  border: 1px solid var(--color-line);
+  border-radius: 999px;
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: var(--color-slate);
+}
+
+.branches {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.45rem;
+  margin: 0.45rem 0 0 0.5rem;
+}
+
+.branch {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  padding: 0.2rem 0.3rem 0.2rem 0.7rem;
+  background: var(--color-paper);
+  border: 1px solid var(--color-line);
+  border-radius: 999px;
+  font-size: 0.85rem;
+  font-weight: 600;
+}
+
+.branch-x {
+  width: 1.3rem;
+  height: 1.3rem;
+  padding: 0;
+  background: none;
+  border: none;
+  border-radius: 50%;
+  font: inherit;
+  line-height: 1;
+  color: var(--color-slate);
+  cursor: pointer;
+}
+
+.branch-x:hover {
+  color: var(--color-danger);
+}
+
+.branch-input {
+  box-sizing: border-box;
+  width: 12rem;
+  padding: 0.3rem 0.6rem;
+  border: 1px dashed var(--color-line);
+  border-radius: 999px;
+  font: inherit;
+  font-size: 0.85rem;
+  background: #fff;
+}
+
+.skills-note {
+  margin: 1.2rem 0 0;
 }
 
 .empty {

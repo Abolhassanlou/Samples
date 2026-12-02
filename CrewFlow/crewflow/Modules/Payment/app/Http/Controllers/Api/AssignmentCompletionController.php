@@ -42,6 +42,17 @@ class AssignmentCompletionController extends Controller
 
         $shift = $assignment->shift;
 
+        // Work that has not happened yet cannot be confirmed; and a shift with an absurd length
+        // (usually a wrong end date) must be completed by the company, not by the worker.
+        if (! $canDispatch) {
+            if ($shift->ends_at->isFuture()) {
+                return $this->error('This shift is not over yet.', 422);
+            }
+            if ($shift->starts_at->diffInHours($shift->ends_at) > WorkConfirmationController::MAX_SELF_COMPLETE_HOURS) {
+                return $this->error('This shift is longer than 24 hours — ask the company to complete it.', 422);
+            }
+        }
+
         $hoursWorked = $data['hours_worked'] ?? $shift->starts_at->diffInMinutes($shift->ends_at) / 60;
         $baseAmount = $shift->rate_type === 'hourly'
             ? round($hoursWorked * (float) $shift->hourly_rate, 2)

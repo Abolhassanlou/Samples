@@ -3,7 +3,7 @@
 // shifts (groups) in it. 'available': apply per shift, or for all of them at once.
 // 'mine': the worker's own shifts with their status; tapping one opens its usual details.
 import { computed, ref } from 'vue'
-import { byDay, eventDates, formatTime, groupName } from '@/utils/eventGroups'
+import { byDay, eventDates, formatHours, formatFullDate, groupName } from '@/utils/eventGroups'
 import { rateLabel } from '@/utils/shiftFormat'
 
 const props = defineProps({
@@ -12,7 +12,7 @@ const props = defineProps({
   busyKey: { type: String, default: null },
   error: { type: String, default: '' },
 })
-const emit = defineEmits(['close', 'interest', 'interest-all', 'open-item'])
+const emit = defineEmits(['close', 'interest', 'interest-all', 'open-item', 'confirm', 'withdraw', 'cancel'])
 
 // In 'mine' mode an entry is { kind, status, shift, ... }; in 'available' it is the shift.
 const shiftOf = (entry) => (props.mode === 'mine' ? entry.shift : entry)
@@ -40,7 +40,7 @@ const textOf = (day) => day.note || description.value
 
 // One line for a closed day: the hours, how many places, and the state of the worker's own shifts.
 function summary(day) {
-  const times = [...new Set(day.entries.map((e) => `${formatTime(shiftOf(e).starts_at)} – ${formatTime(shiftOf(e).ends_at)}`))]
+  const times = [...new Set(day.entries.map((e) => formatHours(shiftOf(e))))]
   const hours = times.length === 1 ? times[0] : `${day.entries.length} shifts`
   if (props.mode !== 'available') return hours
   const filled = day.entries.reduce((n, e) => n + (e.confirmed_count || 0), 0)
@@ -54,6 +54,15 @@ function status(entry) {
 }
 
 const name = (entry) => groupName(shiftOf(entry), props.group.title)
+
+// What the worker can do with one of their own shifts, right here:
+//   an interest not answered yet → take it back;  an assignment waiting for them → confirm it;
+//   a confirmed shift that has not started yet → say they cannot come (a request with a reason).
+const hasStarted = (entry) => !!entry.shift?.starts_at && new Date(entry.shift.starts_at) <= new Date()
+const canConfirm = (entry) => entry.kind === 'assignment' && entry.status !== 'confirmed'
+const canWithdraw = (entry) => entry.kind === 'interest'
+const canCancel = (entry) => entry.kind === 'assignment' && entry.status === 'confirmed' && !hasStarted(entry) && !entry.cancellation_requested
+const cancelAsked = (entry) => entry.kind === 'assignment' && entry.status === 'confirmed' && !!entry.cancellation_requested
 </script>
 
 <template>
@@ -81,7 +90,7 @@ const name = (entry) => groupName(shiftOf(entry), props.group.title)
       <div v-for="day in days" :key="day.key" class="day">
         <button type="button" class="day-head" :class="{ 'day-head--open': isOpen(day) }" :aria-expanded="isOpen(day)" :disabled="days.length === 1" @click="toggleDay(day.key)">
           <span class="day-head-main">
-            <span class="day-heading">{{ day.heading }}</span>
+            <span class="day-heading"><span class="day-weekday">{{ day.weekday }}</span>{{ day.date }}</span>
             <span class="day-summary">{{ summary(day) }}</span>
           </span>
           <span v-if="days.length > 1" class="day-chevron" aria-hidden="true">{{ isOpen(day) ? '▾' : '▸' }}</span>
@@ -94,8 +103,9 @@ const name = (entry) => groupName(shiftOf(entry), props.group.title)
           <component :is="mode === 'mine' ? 'button' : 'div'" class="row-main" @click="mode === 'mine' && emit('open-item', entry)">
             <span class="row-title">
               {{ name(entry) || 'Shift' }}
-              <span class="row-time">{{ formatTime(shiftOf(entry).starts_at) }} – {{ formatTime(shiftOf(entry).ends_at) }}</span>
+              <span class="row-time">{{ formatHours(shiftOf(entry)) }}</span>
             </span>
+            <span class="row-date">{{ formatFullDate(shiftOf(entry).starts_at) }}</span>
             <span class="row-sub">
               <template v-if="mode === 'available'">{{ entry.confirmed_count }}/{{ entry.quantity_needed }} filled</template>
               <span v-if="rateLabel(shiftOf(entry))" class="rate">{{ rateLabel(shiftOf(entry)) }}</span>
@@ -103,6 +113,17 @@ const name = (entry) => groupName(shiftOf(entry), props.group.title)
             <span v-if="mode === 'mine'" class="badge" :class="`badge--${status(entry)[1]}`">{{ status(entry)[0] }}</span>
             <span v-if="mode === 'mine' && entry.change_note" class="changed">⚠ Updated — {{ entry.change_note }}</span>
           </component>
+
+          <div v-if="mode === 'mine' && (canConfirm(entry) || canWithdraw(entry) || canCancel(entry) || cancelAsked(entry))" class="actions">
+            <button v-if="canConfirm(entry)" type="button" class="act act--confirm" :disabled="busyKey === `confirm-${entry.id}`" @click="emit('confirm', entry)">
+              {{ busyKey === `confirm-${entry.id}` ? '…' : 'Confirm' }}
+            </button>
+            <button v-if="canWithdraw(entry)" type="button" class="act act--danger" :disabled="busyKey === `withdraw-${entry.id}`" @click="emit('withdraw', entry)">
+              {{ busyKey === `withdraw-${entry.id}` ? 'Withdrawing…' : 'Withdraw my interest' }}
+            </button>
+            <button v-if="canCancel(entry)" type="button" class="act act--danger" @click="emit('cancel', entry)">I can't come</button>
+            <span v-if="cancelAsked(entry)" class="asked">Cancellation requested — waiting for the company</span>
+          </div>
 
           <template v-if="mode === 'available'">
             <div v-if="entry.positions?.length" class="positions">
@@ -285,6 +306,12 @@ button.row-main {
   color: var(--color-slate);
 }
 
+.row-date {
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--color-ink);
+}
+
 .row-sub {
   font-size: 0.78rem;
   color: var(--color-slate);
@@ -356,6 +383,50 @@ button.row-main {
   font-weight: 400;
   color: var(--color-slate);
 }
+
+.actions {
+  width: 100%;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  padding-top: 0.5rem;
+  border-top: 1px dashed var(--color-line);
+}
+
+.act {
+  flex: 1;
+  padding: 0.5rem 0.8rem;
+  border-radius: 8px;
+  font: inherit;
+  font-size: 0.82rem;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.act--confirm {
+  border: 1px solid var(--color-green);
+  background: var(--color-green);
+  color: #fff;
+}
+
+.act--danger {
+  border: 1px solid var(--color-danger);
+  background: #fff;
+  color: var(--color-danger);
+}
+
+.act:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.asked {
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--color-amber-dark);
+}
 .day-head {
   display: flex;
   width: 100%;
@@ -387,7 +458,21 @@ button.row-main {
 }
 
 .day-head .day-heading {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
   margin: 0;
+  font-size: 1rem;
+  letter-spacing: 0;
+  color: var(--color-ink);
+}
+
+.day-weekday {
+  padding: 0.15rem 0.5rem;
+  border-radius: 8px;
+  background: rgba(74, 90, 106, 0.12);
+  font-size: 0.78rem;
+  color: var(--color-slate);
 }
 
 .day-summary {

@@ -74,6 +74,7 @@ const bankFields = ref([])
 const customAnswers = ref([])
 const personalDocTypes = ref([])
 const workDocTypes = ref([])
+const certificateDocTypes = ref([])
 
 
 const loading = ref(true)
@@ -107,7 +108,7 @@ async function loadAll() {
   loading.value = true
   errorMessage.value = ''
   try {
-    const [w, e, c, b, d, sf, pf, af, bf, sa, pdt, wdt] = await Promise.all([
+    const [w, e, c, b, d, sf, pf, af, bf, sa, pdt, wdt, cdt] = await Promise.all([
       fetchWorker(userId),
       fetchEmployment(userId),
       fetchContracts(userId),
@@ -120,6 +121,7 @@ async function loadAll() {
       fetchWorkerAnswers(userId),
       fetchDocumentTypes('personal'),
       fetchDocumentTypes('work'),
+      fetchDocumentTypes('certificates'),
     ])
     worker.value = normalizeWorkerDates(w)
     employment.value = e
@@ -133,6 +135,7 @@ async function loadAll() {
     customAnswers.value = sa
     personalDocTypes.value = pdt
     workDocTypes.value = wdt
+    certificateDocTypes.value = cdt
   } catch {
     errorMessage.value = 'Could not load this worker. Check your connection and try again.'
   } finally {
@@ -185,8 +188,23 @@ const workDocuments = computed(() =>
   documents.value.filter((d) => workDocTypes.value.some((t) => t.key === d.document_type))
 )
 
+// The certificates the company asks for (Worker settings → Certificates), with the date each is valid until.
+const certificateDocuments = computed(() =>
+  documents.value.filter((d) => certificateDocTypes.value.some((t) => t.key === d.document_type))
+)
+
+function certificateValidity(doc) {
+  if (!doc.expires_at) return { text: 'No expiry date', expired: false }
+  const [y, m, d] = doc.expires_at.slice(0, 10).split('-').map(Number)
+  const end = new Date(y, m - 1, d)
+  const today = new Date()
+  today.setHours(0, 0, 0, 0)
+  const text = end.toLocaleDateString(undefined, { day: '2-digit', month: '2-digit', year: 'numeric' })
+  return end < today ? { text: `Expired ${text}`, expired: true } : { text: `Valid until ${text}`, expired: false }
+}
+
 function docTypeLabel(key) {
-  return [...personalDocTypes.value, ...workDocTypes.value].find((t) => t.key === key)?.label || key
+  return [...personalDocTypes.value, ...workDocTypes.value, ...certificateDocTypes.value].find((t) => t.key === key)?.label || key
 }
 
 function sanitizeForFilename(text) {
@@ -726,6 +744,34 @@ const availabilityWorker = computed(() => ({
           </div>
         </div>
         <p v-else class="empty-note">No work documents uploaded yet.</p>
+
+        <h2 class="panel-title panel-title--spaced">Certificates</h2>
+        <p class="panel-sublead">The certificates you ask for (Worker settings → Certificates), with the date each is valid until.</p>
+        <div v-if="certificateDocuments.length > 0" class="doc-list">
+          <div v-for="doc in certificateDocuments" :key="doc.id" class="doc-row">
+            <div class="doc-row-top">
+              <span class="doc-type">{{ docTypeLabel(doc.document_type) }}</span>
+              <span class="doc-status" :class="`doc-status--${doc.review_status}`">{{ doc.review_status }}</span>
+            </div>
+            <p class="panel-sublead" :class="{ 'rejection-reason': certificateValidity(doc).expired }">{{ certificateValidity(doc).text }}</p>
+            <div class="doc-row-actions">
+              <button class="text-action" @click="handleDocumentView(doc)">View</button>
+              <button class="text-action" @click="handleDocumentDownload(doc)">Download</button>
+              <template v-if="doc.review_status === 'pending'">
+                <button class="text-action text-action--approve" @click="handleApprove(doc)">Approve</button>
+                <button class="text-action text-action--reject" @click="startReject(doc)">Reject</button>
+              </template>
+            </div>
+            <div v-if="rejectingId === doc.id" class="reject-form">
+              <input v-model="rejectionReason" type="text" class="field-input" placeholder="Reason for rejection" />
+              <button class="save-button save-button--small" @click="confirmReject(doc)">Confirm reject</button>
+            </div>
+            <p v-if="doc.review_status === 'rejected' && doc.rejection_reason" class="rejection-reason">
+              {{ doc.rejection_reason }}
+            </p>
+          </div>
+        </div>
+        <p v-else class="empty-note">No certificates uploaded yet.</p>
       </section>
 
       <!-- CONTRACTS -->

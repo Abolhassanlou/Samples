@@ -28,6 +28,12 @@ class AssignmentResource extends JsonResource
             // changed (see ShiftController::update()). Cleared once the
             // worker re-confirms.
             'change_note' => $this->change_note,
+            // True while the worker's request to be taken off this shift waits for the company
+            // (only on the worker's own list, where it is loaded — see AssignmentController::mine).
+            'cancellation_requested' => $this->when(
+                array_key_exists('cancellation_requested', $this->resource->getAttributes()),
+                fn () => (bool) $this->cancellation_requested,
+            ),
             // Full shift details (title, dates, location, rate) — used
             // by the worker-facing Jobs tab so "my assignments" can be
             // rendered without a second request per row.

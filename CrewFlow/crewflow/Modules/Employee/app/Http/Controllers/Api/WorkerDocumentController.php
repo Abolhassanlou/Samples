@@ -205,6 +205,11 @@ class WorkerDocumentController extends Controller
             'expires_at' => ['nullable', 'date'],
         ]);
 
+        // A certificate that runs out (the company ticked "valid until" for it) needs that date.
+        if (empty($data['expires_at']) && CustomDocumentType::where('key', $data['document_type'])->where('has_expiry', true)->exists()) {
+            return $this->error('Enter the date this certificate is valid until.', 422);
+        }
+
         $path = $request->file('file')->store('worker-documents', 'local');
 
         $document = WorkerDocument::create([

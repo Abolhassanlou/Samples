@@ -77,7 +77,7 @@ async function handleCreateRole() {
 
 <template>
   <AppShell>
-    <h1 class="page-title">Roles</h1>
+    <h1 class="page-title">User settings</h1>
     <p class="page-lead">
       Define what each role can do. Roles are fully custom — create as many as your company
       needs, with any combination of permissions.

@@ -6,6 +6,7 @@ import AccordionItem from '@/components/AccordionItem.vue'
 import CustomFieldSection from '@/components/CustomFieldSection.vue'
 import DocumentUploadSection from '@/components/DocumentUploadSection.vue'
 import ContractsSection from '@/components/ContractsSection.vue'
+import WorkConfirmationsSection from '@/components/WorkConfirmationsSection.vue'
 import PersonalDetailsForm from '@/components/PersonalDetailsForm.vue'
 import AddressForm from '@/components/AddressForm.vue'
 import BankDetailsForm from '@/components/BankDetailsForm.vue'
@@ -37,7 +38,7 @@ function handleLogout() {
     </div>
 
     <div class="accordion-group">
-      <AccordionItem label="My info" hint="Personal details, address, bank, skills, personal documents">
+      <AccordionItem label="My info" hint="Personal details, address, bank, personal documents, certificates, your contract">
         <div class="nested-group">
           <AccordionItem label="Personal details" nested>
             <PersonalDetailsForm />
@@ -51,12 +52,33 @@ function handleLogout() {
             <BankDetailsForm />
             <CustomFieldSection category="bank" title="Additional questions from your company" hide-when-empty />
           </AccordionItem>
-          <AccordionItem label="Skills" hint="Size, car, license, experience, and more" nested>
-            <CustomFieldSection category="skill" />
-          </AccordionItem>
           <AccordionItem label="Personal documents" hint="Photo, passport, ID, bank card, and more" nested>
             <DocumentUploadSection category="personal" />
           </AccordionItem>
+          <AccordionItem label="Certificates" hint="Certificates your company asks for, with the date they are valid until" nested>
+            <DocumentUploadSection category="certificates" empty-text="Your company has not asked for any certificates." />
+          </AccordionItem>
+          <AccordionItem label="Contracts" hint="Your employment contract with the company — read and sign" nested>
+            <ContractsSection group="main" />
+          </AccordionItem>
+        </div>
+      </AccordionItem>
+
+      <AccordionItem label="Skills" hint="Car, license, experience, languages, and more">
+        <CustomFieldSection category="skill" />
+      </AccordionItem>
+
+      <AccordionItem label="Work documents" hint="Work confirmations (signed hours) and job agreements">
+        <div class="nested-group">
+          <AccordionItem label="Work confirmations" hint="Signed confirmation of the hours you worked, per shift" nested>
+            <WorkConfirmationsSection />
+          </AccordionItem>
+          <AccordionItem label="Job agreements" hint="Assignment notices and job contracts — read and sign" nested>
+            <ContractsSection group="job" />
+          </AccordionItem>
+        </div>
+        <div class="extra-docs">
+          <DocumentUploadSection category="work" hide-when-empty />
         </div>
       </AccordionItem>
 
@@ -70,18 +92,6 @@ function handleLogout() {
           worked). Daily-wage entry for full-time/part-time workers comes after, refined
           later.
         </p>
-      </AccordionItem>
-
-      <AccordionItem label="Documents" hint="Work contracts, and job-related uploads">
-        <div class="nested-group">
-          <AccordionItem label="Work contracts" nested>
-            <ContractsSection />
-          </AccordionItem>
-
-          <AccordionItem label="My uploads" hint="Job/event-related documents" nested>
-            <DocumentUploadSection category="work" />
-          </AccordionItem>
-        </div>
       </AccordionItem>
 
       <AccordionItem label="Share app" hint="Your referral code">
@@ -174,6 +184,10 @@ function handleLogout() {
   border: 1px solid var(--color-line);
   border-radius: 12px;
   overflow: hidden;
+}
+
+.extra-docs {
+  margin-top: 0.8rem;
 }
 
 .nested-group {

@@ -3,9 +3,10 @@
 // "Bartender 18:00–02:00 ×2". The role comes from the company's own list (Event settings) —
 // or is made right here. Every day of the event gets one shift per group.
 // v-model is the list of groups (see blankGroup in utils/eventDays).
-import { ref, onMounted } from 'vue'
+import { ref, computed, onMounted } from 'vue'
 import { addDays, blankGroup, daysBetween, endDays } from '@/utils/eventDays'
 import { shiftRoles, loadShiftRoles, addShiftRole, roleError } from '@/utils/shiftRoles'
+import { groupQualifications } from '@/utils/skillGroups'
 
 const props = defineProps({
   modelValue: { type: Array, required: true },
@@ -17,6 +18,9 @@ const props = defineProps({
   dayCount: { type: Number, default: 1 },
 })
 const emit = defineEmits(['update:modelValue'])
+
+// One card per skill, its branches inside it.
+const skillGroups = computed(() => groupQualifications(props.qualifications))
 
 function update(index, patch) {
   emit('update:modelValue', props.modelValue.map((g, i) => (i === index ? { ...g, ...patch } : g)))
@@ -157,11 +161,21 @@ function remove(index) {
       </div>
 
       <div v-if="qualifications.length" class="requirements">
-        <span class="field-label">Required qualifications <span class="hint">(none = anyone)</span></span>
-        <label v-for="q in qualifications" :key="q.id" class="requirement-option">
-          <input type="checkbox" :checked="g.qualification_ids.includes(q.id)" @change="toggleQualification(i, q.id)" />
-          {{ q.name }}
-        </label>
+        <span class="field-label">Required skills <span class="hint">(none = anyone · tick a branch to ask for just that part of a skill)</span></span>
+        <div class="skill-cards">
+          <div v-for="skill in skillGroups" :key="skill.id" class="skill-card">
+            <label class="requirement-option requirement-option--skill">
+              <input type="checkbox" :checked="g.qualification_ids.includes(skill.id)" @change="toggleQualification(i, skill.id)" />
+              {{ skill.label }}
+            </label>
+            <div v-if="skill.branches.length" class="skill-branches">
+              <label v-for="b in skill.branches" :key="b.id" class="requirement-option">
+                <input type="checkbox" :checked="g.qualification_ids.includes(b.id)" @change="toggleQualification(i, b.id)" />
+                {{ b.label }}
+              </label>
+            </div>
+          </div>
+        </div>
       </div>
 
       <button v-if="modelValue.length > 1" type="button" class="link-danger" @click="remove(i)">Remove group</button>
@@ -264,13 +278,35 @@ function remove(index) {
 
 .requirements {
   display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.3rem 1rem;
+  flex-direction: column;
+  gap: 0.5rem;
 }
 
 .requirements .field-label {
   margin: 0;
+}
+
+.skill-cards {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+}
+
+.skill-card {
+  min-width: 9rem;
+  padding: 0.5rem 0.75rem;
+  background: var(--color-paper);
+  border: 1px solid var(--color-line);
+  border-radius: 8px;
+}
+
+.skill-branches {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  margin: 0.4rem 0 0 0.35rem;
+  padding-left: 0.7rem;
+  border-left: 2px solid var(--color-line);
 }
 
 .requirement-option {
@@ -278,6 +314,10 @@ function remove(index) {
   align-items: center;
   gap: 0.35rem;
   font-size: 0.85rem;
+}
+
+.requirement-option--skill {
+  font-weight: 700;
 }
 
 .link-danger {
