@@ -24,6 +24,8 @@ class CompanySettings extends Model
         'warning_income_threshold',
         'gps_checkin_required',
         'team_chat_retention_days',
+        'event_location_types',
+        'event_requires_address',
     ];
 
     protected function casts(): array
@@ -33,7 +35,19 @@ class CompanySettings extends Model
             'warning_income_threshold' => 'decimal:2',
             'gps_checkin_required' => 'boolean',
             'team_chat_retention_days' => 'integer',
+            'event_location_types' => 'array',
+            'event_requires_address' => 'boolean',
         ];
+    }
+
+    public const LOCATION_TYPES = ['on_site', 'meeting_point', 'online'];
+
+    /** The kinds of place this company's events can have (all of them until the company picks). */
+    public function enabledLocationTypes(): array
+    {
+        $chosen = array_values(array_intersect(self::LOCATION_TYPES, $this->event_location_types ?? []));
+
+        return $chosen ?: self::LOCATION_TYPES;
     }
 
     /**

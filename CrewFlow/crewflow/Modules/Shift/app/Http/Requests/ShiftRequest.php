@@ -22,7 +22,7 @@ class ShiftRequest extends FormRequest
             'title' => [$isCreating ? 'required' : 'sometimes', 'string', 'max:255'],
             'description' => ['nullable', 'string'],
 
-            'location_type' => ['sometimes', 'in:on_site,online'],
+            'location_type' => ['sometimes', 'in:on_site,meeting_point,online'],
             'location_address' => ['nullable', 'string', 'max:255'],
             'location_lat' => ['nullable', 'numeric', 'between:-90,90'],
             'location_lng' => ['nullable', 'numeric', 'between:-180,180'],

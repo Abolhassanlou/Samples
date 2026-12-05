@@ -6,6 +6,11 @@ import EventDaysPicker from '@/components/EventDaysPicker.vue'
 import EventGroupsEditor from '@/components/EventGroupsEditor.vue'
 import EventBlockEditor from '@/components/EventBlockEditor.vue'
 import PolicyField from '@/components/PolicyField.vue'
+import EventLocationFields from '@/components/EventLocationFields.vue'
+import EventFilesPanel from '@/components/EventFilesPanel.vue'
+import MapPreview from '@/components/MapPreview.vue'
+import { fetchCompanySettings } from '@/api/companySettings'
+import { blankPlace, placeFromEvent, placePayload, placeChanged, placeProblem } from '@/utils/eventPlace'
 import ConfirmDialog from '@/components/ConfirmDialog.vue'
 import { askConfirm } from '@/utils/confirm'
 import ShiftsView from '@/views/ShiftsView.vue'
@@ -34,7 +39,9 @@ const qualifications = ref([])
 
 // Modify: the whole event again — title, place, and every day with its groups.
 const editing = ref(false)
-const editForm = ref({ title: '', description: '', location_address: '', requires_contract: false, qualification_policy: 'strict', staffing_mode: 'open' })
+const enabledTypes = ref(['on_site', 'meeting_point', 'online'])
+const requireAddress = ref(true)
+const editForm = ref({ title: '', description: '', ...blankPlace(), requires_contract: false, qualification_policy: 'strict', staffing_mode: 'open' })
 const editBlock = ref(null)
 let editStart = { qualification_policy: 'strict', staffing_mode: 'open' } // what the form showed when opened
 const requirementRows = ref({}) // shift id -> [{ id, qualification_id }]
@@ -51,6 +58,13 @@ async function startEdit(openDate = '') {
   addingDays.value = false
   await run(async () => {
     qualifications.value = await fetchQualifications()
+    try {
+      const settings = await fetchCompanySettings()
+      if (settings.event_location_types?.length) enabledTypes.value = settings.event_location_types
+      requireAddress.value = settings.event_requires_address !== false
+    } catch {
+      // Without the company's settings every kind of place is offered.
+    }
     const live = shifts.value.filter((s) => s.status !== 'cancelled')
     const rows = await Promise.all(live.map((s) => fetchShiftQualifications(s.id).catch(() => [])))
     requirementRows.value = Object.fromEntries(live.map((s, i) => [s.id, rows[i]]))
@@ -62,7 +76,7 @@ async function startEdit(openDate = '') {
     editForm.value = {
       title: event.value.title,
       description: event.value.description || '',
-      location_address: event.value.location_address || '',
+      ...placeFromEvent(event.value),
       requires_contract: Boolean(event.value.requires_contract),
       qualification_policy: live[0]?.qualification_policy || 'strict',
       staffing_mode: live[0]?.staffing_mode || 'open',
@@ -110,6 +124,11 @@ async function saveEdit() {
     editError.value = problem
     return
   }
+  const placeIssue = placeProblem(editForm.value, { requireAddress: requireAddress.value })
+  if (placeIssue) {
+    editError.value = placeIssue
+    return
+  }
 
   const rateType = shifts.value[0]?.rate_type || 'hourly'
   const plan = planChanges(block, shifts.value, requirementRows.value, { eventTitle: title, rateType, eventDescription: editForm.value.description })
@@ -130,7 +149,7 @@ async function saveEdit() {
     const eventChanges = {}
     if (title !== event.value.title) eventChanges.title = title
     if (f.description !== (event.value.description || '')) eventChanges.description = f.description || null
-    if (f.location_address !== (event.value.location_address || '')) eventChanges.location_address = f.location_address || null
+    if (placeChanged(f, event.value)) Object.assign(eventChanges, placePayload(f))
     if (f.requires_contract !== Boolean(event.value.requires_contract)) eventChanges.requires_contract = f.requires_contract
     if (Object.keys(eventChanges).length) event.value = await updateEvent(eventId, eventChanges)
 
@@ -339,6 +358,15 @@ async function refreshCounts() {
           </h1>
           <p v-if="event.description" class="page-lead">{{ event.description }}</p>
           <p v-if="event.location_address" class="page-lead">📍 {{ event.location_address }}</p>
+          <MapPreview v-if="event.location_address && event.location_type !== 'online'" :address="event.location_address" label="the address" class="header-map" />
+          <p v-if="event.location_type === 'meeting_point' && event.meeting_address" class="page-lead">
+            🤝 Everybody meets at {{ event.meeting_address }} —
+            {{ event.meeting_time ? `at ${event.meeting_time}` : `${event.meeting_minutes_before} min before the start` }}
+          </p>
+          <MapPreview v-if="event.location_type === 'meeting_point'" :address="event.meeting_address" label="the meeting point" class="header-map" />
+          <p v-if="event.location_type === 'online'" class="page-lead">
+            💻 Online<template v-if="event.online_link"> — {{ event.online_link }}</template>
+          </p>
           <p v-if="event.applicants_count > 0" class="applied-note">
             {{ event.applicants_count }} {{ event.applicants_count === 1 ? 'worker has' : 'workers have' }} applied — see “Applicants” on the days below.
           </p>
@@ -386,10 +414,7 @@ async function refreshCounts() {
             <span class="field-label">Title</span>
             <input v-model="editForm.title" type="text" class="field-input" required />
           </label>
-          <label class="field">
-            <span class="field-label">Location address</span>
-            <input v-model="editForm.location_address" type="text" class="field-input" />
-          </label>
+          <EventLocationFields v-model="editForm" class="field--wide" :enabled-types="enabledTypes" :require-address="requireAddress" />
           <label class="field">
             <span class="field-label">Qualification policy</span>
             <PolicyField v-model="editForm.qualification_policy" />
@@ -432,9 +457,12 @@ async function refreshCounts() {
         
       </form>
 
+      <EventFilesPanel v-if="!editing" :event-id="eventId" :failed="Number(route.query.filesFailed) || 0" />
+
       <div v-if="!editing" class="days-head">
         <h2 class="section-title">Days ({{ event.active_shifts_count }})</h2>
         <div class="head-buttons">
+          <button class="secondary-button" @click="router.push({ name: 'events', query: { duplicate: eventId } })">Duplicate event</button>
           <template v-if="!isCancelled">
             <button class="secondary-button" @click="startEdit()">Modify event</button>
             <button class="secondary-button" @click="toggleAddDays">{{ addingDays ? 'Close' : '+ Add days' }}</button>
@@ -803,6 +831,15 @@ button:disabled {
 
 .picker-gap {
   height: 0.9rem;
+}
+
+.field--wide {
+  grid-column: 1 / -1;
+}
+
+.header-map {
+  margin: 0.2rem 0 0.8rem;
+  max-width: 40rem;
 }
 
 .edit-grid {

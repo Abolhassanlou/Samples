@@ -22,6 +22,10 @@ class CompanySettingsRequest extends FormRequest
             'gps_checkin_required' => ['sometimes', 'boolean'],
             // null = keep team chats forever, 0 = delete when the event ends, N = N days after.
             'team_chat_retention_days' => ['nullable', 'integer', 'min:0', 'max:3650'],
+            // Which kinds of place events can have, and whether an event needs an address.
+            'event_location_types' => ['sometimes', 'array', 'min:1'],
+            'event_location_types.*' => ['in:on_site,meeting_point,online', 'distinct'],
+            'event_requires_address' => ['sometimes', 'boolean'],
         ];
     }
 }

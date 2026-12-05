@@ -101,6 +101,7 @@ class EventController extends Controller
                     'branch_id', 'client_id', 'title', 'description',
                     'location_address', 'location_lat', 'location_lng',
                 ])->all(),
+                ...$this->locationFields($data),
                 'starts_at' => $days->min('starts_at'),
                 'ends_at' => $days->max('ends_at'),
                 'requires_contract' => $data['requires_contract'] ?? false,
@@ -140,12 +141,18 @@ class EventController extends Controller
         }
 
         $old = $event->only(['title', 'description', 'location_address']);
+        $oldPlace = $event->only(self::PLACE_FIELDS);
 
         DB::transaction(function () use ($event, $data, $old) {
             $event->update(collect($data)->only([
                 'branch_id', 'client_id', 'title', 'description', 'location_address',
                 'location_lat', 'location_lng', 'starts_at', 'ends_at', 'requires_contract', 'visibility',
             ])->all());
+
+            // The kind of place and its details (meeting point, online link) go together.
+            if (collect(self::PLACE_FIELDS)->contains(fn ($key) => array_key_exists($key, $data))) {
+                $event->update($this->locationFields(array_merge($event->only(self::PLACE_FIELDS), $data)));
+            }
 
             if (array_key_exists('title', $data) && $data['title'] !== $old['title']) {
                 // "Old title" and "Old title – Guards" both follow; a shift renamed to
@@ -160,12 +167,34 @@ class EventController extends Controller
             }
         });
 
-        if (array_key_exists('location_address', $data) && $data['location_address'] !== $old['location_address']) {
-            $shifts = $event->shifts()->where('location_address', $old['location_address'])->get();
+        $addressChanged = array_key_exists('location_address', $data) && $data['location_address'] !== $old['location_address'];
+        $placeChanged = $event->refresh()->only(self::PLACE_FIELDS) != $oldPlace;
+
+        if ($addressChanged || $placeChanged) {
             $controller = app(ShiftController::class);
 
-            foreach ($shifts as $shift) {
-                $controller->applyChanges($shift, ['location_address' => $data['location_address']]);
+            // One change per shift, so the workers get one email and one "confirm again".
+            foreach ($event->shifts()->get() as $shift) {
+                $change = [];
+
+                if ($addressChanged && $shift->location_address === $old['location_address']) {
+                    $change['location_address'] = $data['location_address'];
+                }
+
+                // Days that are over keep what they were.
+                if ($placeChanged && $shift->status !== 'cancelled' && $shift->ends_at->isFuture()) {
+                    $change += [
+                        'location_type' => $event->location_type,
+                        'meeting_address' => $event->meeting_address,
+                        'meeting_at' => $event->meetingAt($shift->starts_at),
+                        'online_link' => $event->online_link,
+                        'online_instructions' => $event->online_instructions,
+                    ];
+                }
+
+                if ($change) {
+                    $controller->applyChanges($shift, $change);
+                }
             }
         }
 
@@ -301,6 +330,30 @@ class EventController extends Controller
         return new EventResource($event);
     }
 
+    /** What describes where an event happens, besides its address. */
+    private const PLACE_FIELDS = ['location_type', 'meeting_address', 'meeting_minutes_before', 'meeting_time', 'online_link', 'online_instructions'];
+
+    /**
+     * The place fields of an event as they are stored: only what the chosen kind of place uses
+     * is kept (a meeting point has an address and a time; an online event a link), and of the
+     * two ways to say when everybody meets an exact time wins over "N minutes before".
+     */
+    private function locationFields(array $data): array
+    {
+        $type = $data['location_type'] ?? 'on_site';
+        $meeting = $type === 'meeting_point';
+        $time = $meeting && ! empty($data['meeting_time']) ? $data['meeting_time'] : null;
+
+        return [
+            'location_type' => $type,
+            'meeting_address' => $meeting ? ($data['meeting_address'] ?? null) : null,
+            'meeting_time' => $time,
+            'meeting_minutes_before' => $meeting && $time === null ? ($data['meeting_minutes_before'] ?? null) : null,
+            'online_link' => $type === 'online' ? ($data['online_link'] ?? null) : null,
+            'online_instructions' => $type === 'online' ? ($data['online_instructions'] ?? null) : null,
+        ];
+    }
+
     private function hasLiveAssignments(Event $event): bool
     {
         return Assignment::whereIn('shift_id', $event->shifts()->select('id'))
@@ -319,7 +372,11 @@ class EventController extends Controller
                 'client_id' => $event->client_id,
                 'title' => ($day['title'] ?? null) ?: $event->title,
                 'description' => ($day['description'] ?? null) ?: $event->description,
-                'location_type' => $data['location_type'] ?? 'on_site',
+                'location_type' => $event->location_type ?: 'on_site',
+                'meeting_address' => $event->meeting_address,
+                'meeting_at' => $event->meetingAt($day['starts_at']),
+                'online_link' => $event->online_link,
+                'online_instructions' => $event->online_instructions,
                 'location_address' => $event->location_address,
                 'location_lat' => $event->location_lat,
                 'location_lng' => $event->location_lng,

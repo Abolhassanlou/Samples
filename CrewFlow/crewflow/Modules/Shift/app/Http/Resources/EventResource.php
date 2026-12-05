@@ -18,6 +18,13 @@ class EventResource extends JsonResource
             'location_address' => $this->location_address,
             'location_lat' => $this->location_lat,
             'location_lng' => $this->location_lng,
+            'location_type' => $this->location_type,
+            'meeting_address' => $this->meeting_address,
+            'meeting_minutes_before' => $this->meeting_minutes_before,
+            'meeting_time' => $this->meeting_time,
+            // The link is for the people who run the event (workers get it on their own confirmed shift).
+            'online_link' => $this->when($request->user()?->can('shifts.dispatch'), fn () => $this->online_link),
+            'online_instructions' => $this->when($request->user()?->can('shifts.dispatch'), fn () => $this->online_instructions),
             'starts_at' => $this->starts_at,
             'ends_at' => $this->ends_at,
             'requires_contract' => $this->requires_contract,

@@ -17,6 +17,8 @@ class CompanySettingsResource extends JsonResource
             'warning_income_threshold' => $this->warning_income_threshold,
             'gps_checkin_required' => $this->gps_checkin_required,
             'team_chat_retention_days' => $this->team_chat_retention_days,
+            'event_location_types' => $this->enabledLocationTypes(),
+            'event_requires_address' => (bool) ($this->event_requires_address ?? true),
             'updated_at' => $this->updated_at,
         ];
     }

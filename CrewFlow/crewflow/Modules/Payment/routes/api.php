@@ -15,6 +15,8 @@ Route::middleware('auth:sanctum')->group(function () {
     // The worker: hand in the hours of a shift with the client's signed confirmation; see approved hours.
     Route::get('work-confirmations', [WorkConfirmationController::class, 'index']);
     Route::post('assignments/{assignment}/work-confirmation', [WorkConfirmationController::class, 'store']);
+    // The worker changes what they handed in (times / break / a file) until the company approves it.
+    Route::post('work-confirmations/{confirmation}', [WorkConfirmationController::class, 'update']);
     Route::get('work-hours', [WorkConfirmationController::class, 'hours']);
     // The file: the worker themselves, or someone with shifts.dispatch (checked inside).
     Route::get('work-confirmations/{confirmation}/file', [WorkConfirmationController::class, 'download']);

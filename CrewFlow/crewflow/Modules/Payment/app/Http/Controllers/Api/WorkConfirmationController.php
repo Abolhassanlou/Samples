@@ -60,8 +60,8 @@ class WorkConfirmationController extends Controller
                 'hours' => $c ? ($c->isApproved() && $log ? (float) $log->hours_worked : $c->hours()) : ($log ? (float) $log->hours_worked : null),
                 'corrected' => $c && $c->isApproved() && ($c->started_at != $c->submitted_started_at || $c->ended_at != $c->submitted_ended_at || $c->break_minutes != $c->submitted_break_minutes),
                 'admin_note' => $c?->admin_note,
-                'has_file' => (bool) $c,
-                'file_extension' => $c ? pathinfo($c->file_path, PATHINFO_EXTENSION) : null,
+                'has_file' => (bool) $c?->file_path,
+                'file_extension' => $c?->file_path ? pathinfo($c->file_path, PATHINFO_EXTENSION) : null,
             ];
         });
 
@@ -84,22 +84,13 @@ class WorkConfirmationController extends Controller
             return $this->error('This shift has not started yet.', 422);
         }
 
-        $data = $request->validate([
-            'started_at' => ['required', 'date'],
-            'ended_at' => ['required', 'date', 'after:started_at'],
-            'break_minutes' => ['nullable', 'integer', 'min:0', 'max:1440'],
-            'file' => ['required', 'file', 'max:10240', 'mimes:pdf,jpg,jpeg,png'],
-        ]);
-
+        $data = $this->validateHours($request);
         $start = Carbon::parse($data['started_at']);
         $end = Carbon::parse($data['ended_at']);
         $break = (int) ($data['break_minutes'] ?? 0);
 
-        if ($start->diffInMinutes($end) > 24 * 60) {
-            return $this->error('A working day cannot be longer than 24 hours.', 422);
-        }
-        if ($break >= $start->diffInMinutes($end)) {
-            return $this->error('The break is as long as the whole shift.', 422);
+        if ($problem = $this->hoursProblem($start, $end, $break)) {
+            return $this->error($problem, 422);
         }
 
         $confirmation = WorkConfirmation::create([
@@ -112,10 +103,77 @@ class WorkConfirmationController extends Controller
             'submitted_started_at' => $start,
             'submitted_ended_at' => $end,
             'submitted_break_minutes' => $break,
-            'file_path' => $request->file('file')->store('work-confirmations', 'local'),
+            // The signed confirmation is optional — it can be added later, while the company has not approved yet.
+            'file_path' => $request->hasFile('file') ? $request->file('file')->store('work-confirmations', 'local') : null,
         ]);
 
         return $this->success(['id' => $confirmation->id, 'hours' => $confirmation->hours()], 'Hours handed in', 201);
+    }
+
+    /**
+     * The worker corrects what they handed in (times, break, and/or a new file) — only while the company
+     * has not approved it. Without a new file the one already there stays.
+     */
+    public function update(Request $request, WorkConfirmation $confirmation)
+    {
+        abort_unless($confirmation->worker_id === $request->user()->id, 403);
+
+        if ($confirmation->isApproved()) {
+            return $this->error('The company already approved these hours — they can no longer be changed.', 422);
+        }
+
+        $data = $this->validateHours($request);
+        $start = Carbon::parse($data['started_at']);
+        $end = Carbon::parse($data['ended_at']);
+        $break = (int) ($data['break_minutes'] ?? 0);
+
+        if ($problem = $this->hoursProblem($start, $end, $break)) {
+            return $this->error($problem, 422);
+        }
+
+        $changes = [
+            'started_at' => $start,
+            'ended_at' => $end,
+            'break_minutes' => $break,
+            // Nobody has corrected it yet, so the worker's latest version is what was "handed in".
+            'submitted_started_at' => $start,
+            'submitted_ended_at' => $end,
+            'submitted_break_minutes' => $break,
+        ];
+
+        if ($request->hasFile('file')) {
+            $old = $confirmation->file_path;
+            $changes['file_path'] = $request->file('file')->store('work-confirmations', 'local');
+            if ($old) {
+                Storage::disk('local')->delete($old);
+            }
+        }
+
+        $confirmation->update($changes);
+
+        return $this->success(['id' => $confirmation->id, 'hours' => $confirmation->hours()], 'Hours updated');
+    }
+
+    private function validateHours(Request $request): array
+    {
+        return $request->validate([
+            'started_at' => ['required', 'date'],
+            'ended_at' => ['required', 'date', 'after:started_at'],
+            'break_minutes' => ['nullable', 'integer', 'min:0', 'max:1440'],
+            'file' => ['nullable', 'file', 'max:10240', 'mimes:pdf,jpg,jpeg,png'],
+        ]);
+    }
+
+    private function hoursProblem(Carbon $start, Carbon $end, int $break): ?string
+    {
+        if ($start->diffInMinutes($end) > 24 * 60) {
+            return 'A working day cannot be longer than 24 hours.';
+        }
+        if ($break >= $start->diffInMinutes($end)) {
+            return 'The break is as long as the whole shift.';
+        }
+
+        return null;
     }
 
     /** The worker's approved hours in a period: ?from=YYYY-MM-DD&to=YYYY-MM-DD */
@@ -150,7 +208,7 @@ class WorkConfirmationController extends Controller
     public function download(Request $request, WorkConfirmation $confirmation)
     {
         abort_unless($confirmation->worker_id === $request->user()->id || $request->user()->can('shifts.dispatch'), 403);
-        abort_unless(Storage::disk('local')->exists($confirmation->file_path), 404);
+        abort_unless($confirmation->file_path && Storage::disk('local')->exists($confirmation->file_path), 404);
 
         return Storage::disk('local')->download($confirmation->file_path);
     }
@@ -184,7 +242,8 @@ class WorkConfirmationController extends Controller
                 'submitted_started_at' => $c->submitted_started_at,
                 'submitted_ended_at' => $c->submitted_ended_at,
                 'submitted_break_minutes' => $c->submitted_break_minutes,
-                'file_extension' => pathinfo($c->file_path, PATHINFO_EXTENSION),
+                'has_file' => (bool) $c->file_path,
+                'file_extension' => $c->file_path ? pathinfo($c->file_path, PATHINFO_EXTENSION) : null,
                 'admin_note' => $c->admin_note,
                 'reviewed_at' => $c->reviewed_at,
                 'submitted_at' => $c->created_at,
@@ -243,7 +302,7 @@ class WorkConfirmationController extends Controller
             ]);
 
             CompletionProof::updateOrCreate(['assignment_id' => $assignment->id], [
-                'proof_type' => 'uploaded_document',
+                'proof_type' => $confirmation->file_path ? 'uploaded_document' : 'hours_only',
                 'file_path' => $confirmation->file_path,
             ]);
 

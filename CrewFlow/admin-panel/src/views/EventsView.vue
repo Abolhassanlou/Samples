@@ -1,15 +1,22 @@
 <script setup>
 import { ref, computed, onMounted, watch } from 'vue'
-import { useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import AppShell from '@/components/layout/AppShell.vue'
 import EventDaysPicker from '@/components/EventDaysPicker.vue'
 import EventBlockEditor from '@/components/EventBlockEditor.vue'
 import PolicyField from '@/components/PolicyField.vue'
-import { fetchEvents, createEvent, updateEvent } from '@/api/events'
+import EventLocationFields from '@/components/EventLocationFields.vue'
+import { uploadEventFile } from '@/api/eventFiles'
+import DocumentRows from '@/components/DocumentRows.vue'
+import { fetchCompanySettings } from '@/api/companySettings'
+import { blankPlace, placeFromEvent, placePayload, placeProblem } from '@/utils/eventPlace'
+import { fetchEvents, fetchEvent, fetchEventShifts, createEvent, updateEvent } from '@/api/events'
+import { fetchShiftQualifications } from '@/api/shifts'
 import { fetchBranches, fetchQualifications } from '@/api/workers'
-import { toShiftPayload, blockProblem, blankBlock, groupsOf, withDays } from '@/utils/eventDays'
+import { toShiftPayload, blockProblem, blankBlock, groupsOf, withDays, blockFromShifts } from '@/utils/eventDays'
 
 const router = useRouter()
+const route = useRoute()
 
 const events = ref([])
 const branches = ref([])
@@ -27,6 +34,10 @@ const form = ref(blankForm())
 // (26–28 Oct 08–16, then 30 Oct 20–02).
 const blocks = ref([blankBlock()])
 
+// What the company allows (Event settings → Location).
+const enabledTypes = ref(['on_site', 'meeting_point', 'online'])
+const requireAddress = ref(true)
+
 const setDays = (index, days) => updateBlock(index, withDays(blocks.value[index], days))
 
 // The dates changed: remember every day they describe, so a removed day can come back.
@@ -37,7 +48,7 @@ function blankForm() {
     title: '',
     branch_id: '',
     description: '',
-    location_address: '',
+    ...blankPlace(),
     requires_contract: false,
     rate_type: 'hourly',
     qualification_policy: 'strict',
@@ -47,9 +58,60 @@ function blankForm() {
 }
 
 function showNew() {
+  duplicatedFrom.value = ''
+  docRows.value = []
   view.value = 'new'
   blocks.value = [blankBlock()]
   createError.value = ''
+}
+
+// "Duplicate": the new-event form filled in like an existing event — title, place, description,
+// the roles with their hours, rates and required skills. The dates are left empty (the admin picks
+// the new ones) and nobody is copied: no applicants, no assigned workers.
+// Files picked in the form are added right after the event is created (it has no id before that).
+// Each line: a name for the workers + the file ("+ Add document"). Lines without a file are skipped.
+const docRows = ref([])
+
+const duplicating = ref(null)
+const duplicatedFrom = ref('')
+const duplicateError = ref('')
+
+async function duplicateEvent(id) {
+  duplicating.value = id
+  duplicateError.value = ''
+  try {
+    const [event, shifts] = await Promise.all([fetchEvent(id), fetchEventShifts(id)])
+    const live = shifts.filter((s) => s.status !== 'cancelled')
+    const source = live.length ? live : shifts
+    const rows = await Promise.all(source.map((s) => fetchShiftQualifications(s.id).catch(() => [])))
+    const requirements = Object.fromEntries(source.map((s, i) => [s.id, rows[i].map((r) => r.qualification_id)]))
+
+    const block = blockFromShifts(source, requirements, event.title, event.description || '')
+    const first = source[0]
+
+    form.value = {
+      ...blankForm(),
+      title: event.title,
+      branch_id: event.branch_id || branches.value[0]?.id || '',
+      description: event.description || '',
+      ...placeFromEvent(event),
+      requires_contract: Boolean(event.requires_contract),
+      rate_type: first?.rate_type || 'hourly',
+      qualification_policy: first?.qualification_policy || 'strict',
+      staffing_mode: first?.staffing_mode || 'open',
+      visibility: 'draft',
+    }
+    // The hours most days had (a day with different hours of its own is not carried over).
+    const groups = block.groups.map(({ shiftIds, ...g }) => ({ ...g, key: Math.random().toString(36).slice(2) }))
+    blocks.value = [{ ...blankBlock(), groups }]
+    duplicatedFrom.value = event.title
+    createError.value = ''
+    view.value = 'new'
+  } catch (error) {
+    duplicateError.value = error.response?.data?.message || 'Could not copy this event. Check your connection and try again.'
+  } finally {
+    duplicating.value = null
+  }
 }
 
 function updateBlock(index, patch) {
@@ -71,6 +133,20 @@ onMounted(async () => {
     branches.value = b
     qualifications.value = q
     form.value.branch_id = b[0]?.id || ''
+    try {
+      const settings = await fetchCompanySettings()
+      if (settings.event_location_types?.length) enabledTypes.value = settings.event_location_types
+      requireAddress.value = settings.event_requires_address !== false
+      if (!enabledTypes.value.includes(form.value.location_type)) form.value.location_type = enabledTypes.value[0]
+    } catch {
+      // Without the company's settings every kind of place is offered.
+    }
+    // Coming from "Duplicate" on an event's own page.
+    if (route.query.duplicate) {
+      const id = route.query.duplicate
+      router.replace({ name: 'events' })
+      await duplicateEvent(id)
+    }
   } catch (error) {
     loadError.value = error.response?.data?.message || 'Could not load events. Check your connection and try again.'
   } finally {
@@ -143,6 +219,12 @@ async function handleCreate() {
     return
   }
 
+  const placeIssue = placeProblem(form.value, { requireAddress: requireAddress.value })
+  if (placeIssue) {
+    createError.value = placeIssue
+    return
+  }
+
   creating.value = true
   try {
     const f = form.value
@@ -150,7 +232,7 @@ async function handleCreate() {
       title: f.title.trim(),
       branch_id: f.branch_id,
       description: f.description || null,
-      location_address: f.location_address || null,
+      ...placePayload(f),
       requires_contract: f.requires_contract,
       rate_type: f.rate_type,
       qualification_policy: f.qualification_policy,
@@ -160,7 +242,16 @@ async function handleCreate() {
         b.days.flatMap((date) => toShiftPayload([date], groupsOf(b, date), { eventTitle: f.title.trim(), rateType: f.rate_type, note: b.notes?.[date] || '' })),
       ),
     })
-    router.push({ name: 'event', params: { id: created.id } })
+    let failed = 0
+    for (const row of docRows.value.filter((r) => r.file)) {
+      try {
+        await uploadEventFile(created.id, row.file, row.title)
+      } catch {
+        failed += 1
+      }
+    }
+    docRows.value = []
+    router.push({ name: 'event', params: { id: created.id }, query: failed ? { filesFailed: failed } : {} })
   } catch (error) {
     const fieldErrors = error.response?.data?.errors
     createError.value = fieldErrors
@@ -188,6 +279,10 @@ async function handleCreate() {
     </div>
 
     <form v-if="view === 'new'" class="event-form" @submit.prevent="handleCreate">
+      <p v-if="duplicatedFrom" class="duplicate-note">
+        Copy of <strong>{{ duplicatedFrom }}</strong> — the place, description, roles, hours, rates and required skills are filled in.
+        Pick the new dates; no workers are copied. The title is the same: change it if you like.
+      </p>
       <div class="field-grid">
         <label class="field field--wide">
           <span class="field-label">Title</span>
@@ -199,14 +294,17 @@ async function handleCreate() {
             <option v-for="b in branches" :key="b.id" :value="b.id">{{ b.name }}</option>
           </select>
         </label>
-        <label class="field field--double">
-          <span class="field-label">Location address</span>
-          <input v-model="form.location_address" type="text" class="field-input" />
-        </label>
+        <EventLocationFields v-model="form" class="field--wide" :enabled-types="enabledTypes" :require-address="requireAddress" />
         <label class="field field--wide">
           <span class="field-label">Description</span>
           <textarea v-model="form.description" rows="10" class="field-input field-input--text"></textarea>
         </label>
+      </div>
+
+      <div class="file-pick">
+        <span class="field-label">Documents <span class="optional">(optional — route plan, parking info, instructions …)</span></span>
+        <DocumentRows v-model="docRows" />
+        <p class="file-note">Workers see them in the job once their place on the event is confirmed. Up to 10 MB each.</p>
       </div>
 
       <section v-for="(block, i) in blocks" :key="block.key" class="block">
@@ -274,6 +372,7 @@ async function handleCreate() {
     <template v-if="view === 'list'">
     <p v-if="loading" class="loading-note">Loading…</p>
     <p v-else-if="loadError" class="form-error" role="alert">{{ loadError }}</p>
+    <p v-if="duplicateError" class="form-error" role="alert">{{ duplicateError }}</p>
     <p v-else-if="rows.length === 0" class="empty-note">No events yet. Create the first one.</p>
 
     <table v-else class="events-table">
@@ -318,6 +417,9 @@ async function handleCreate() {
           </td>
           <td class="actions-cell">
             <router-link :to="{ name: 'event', params: { id: e.id } }" class="text-action">Open</router-link>
+            <button type="button" class="text-action text-action--button" :disabled="duplicating === e.id" @click="duplicateEvent(e.id)">
+              {{ duplicating === e.id ? 'Copying…' : 'Duplicate' }}
+            </button>
           </td>
         </tr>
       </tbody>
@@ -637,6 +739,44 @@ async function handleCreate() {
   color: var(--color-amber-dark);
   text-decoration: none;
 }
+.text-action--button {
+  margin-left: 0.8rem;
+  padding: 0;
+  background: none;
+  border: none;
+  font-family: inherit;
+  cursor: pointer;
+}
+
+.text-action--button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.file-pick {
+  margin: 0 0 1.2rem;
+}
+
+.optional {
+  font-weight: 400;
+}
+
+.file-note {
+  margin: 0.4rem 0 0;
+  font-size: 0.82rem;
+  color: var(--color-slate);
+}
+
+.duplicate-note {
+  margin: 0 0 1.2rem;
+  padding: 0.75rem 1rem;
+  background: var(--color-paper);
+  border: 1px solid var(--color-line);
+  border-radius: 8px;
+  font-size: 0.88rem;
+  color: var(--color-slate);
+}
+
 .new-button.new-button--ghost {
   background: #fff;
   border: 1px solid var(--color-line);

@@ -122,6 +122,25 @@ class ShiftController extends Controller
         }
         $locationChanged = array_key_exists('location_address', $data) && $data['location_address'] !== $oldLocation;
 
+        // Where everybody meets / the online link: what the worker confirmed included these too.
+        $oldMeetingAt = $shift->meeting_at;
+        $oldMeetingAddress = $shift->meeting_address;
+        $oldType = $shift->location_type;
+        $oldLink = $shift->online_link;
+        $oldInstructions = $shift->online_instructions;
+
+        // The day moved: the meeting time of a meeting point moves with it.
+        if ($timeChanged && ! array_key_exists('meeting_at', $data) && $shift->event?->location_type === 'meeting_point') {
+            $data['meeting_at'] = $shift->event->meetingAt($data['starts_at'] ?? $shift->starts_at);
+        }
+
+        $sameMoment = fn ($a, $b) => ($a === null && $b === null) || ($a !== null && $b !== null && Carbon::parse($a)->equalTo($b));
+        $meetingChanged = (array_key_exists('meeting_at', $data) && ! $sameMoment($data['meeting_at'], $oldMeetingAt))
+            || (array_key_exists('meeting_address', $data) && $data['meeting_address'] !== $oldMeetingAddress);
+        $typeChanged = array_key_exists('location_type', $data) && $data['location_type'] !== $oldType;
+        $linkChanged = (array_key_exists('online_link', $data) && $data['online_link'] !== $oldLink)
+            || (array_key_exists('online_instructions', $data) && $data['online_instructions'] !== $oldInstructions);
+
         $shift->update($data);
 
         // If the timing or location actually changed, any worker who
@@ -136,8 +155,14 @@ class ShiftController extends Controller
         // suddenly being asked to confirm again — see
         // AssignmentResource and the worker-portal Jobs tab, which
         // surfaces this prominently.
-        if ($timeChanged || $locationChanged) {
-            $changeNote = $this->buildChangeNote($timeChanged, $locationChanged, $oldStartsAt, $oldEndsAt, $shift->starts_at, $shift->ends_at, $oldLocation, $shift->location_address);
+        $mustReconfirm = $timeChanged || $locationChanged || $meetingChanged || $typeChanged;
+
+        if ($mustReconfirm || $linkChanged) {
+            $changeNote = trim($this->buildChangeNote($timeChanged, $locationChanged, $oldStartsAt, $oldEndsAt, $shift->starts_at, $shift->ends_at, $oldLocation, $shift->location_address)
+                .' '.$this->buildPlaceNote($shift, $meetingChanged, $typeChanged, $linkChanged));
+        }
+
+        if ($mustReconfirm) {
 
             $shift->assignments()
                 ->where('status', 'confirmed')
@@ -150,7 +175,7 @@ class ShiftController extends Controller
         // the live assignments (no-op for in-progress/completed/cancelled).
         $shift->refresh()->syncStatus();
 
-        $this->notifyWorkers($shift, $oldStatus, $timeChanged || $locationChanged, $changeNote, $timeChanged);
+        $this->notifyWorkers($shift, $oldStatus, $mustReconfirm || $linkChanged, $changeNote, $timeChanged);
 
         return $shift;
     }
@@ -178,6 +203,31 @@ class ShiftController extends Controller
         foreach ($assignments as $assignment) {
             $cancelledNow ? $notifier->cancelled($assignment) : $notifier->changed($assignment, $changeNote);
         }
+    }
+
+    /** The meeting point / kind of place / online link part of the note shown to the worker. */
+    private function buildPlaceNote(Shift $shift, bool $meetingChanged, bool $typeChanged, bool $linkChanged): string
+    {
+        $parts = [];
+
+        if ($typeChanged) {
+            $parts[] = 'How you take part changed: '.match ($shift->location_type) {
+                'online' => 'it is now online.',
+                'meeting_point' => 'everybody now meets first.',
+                default => 'you now go to the address yourself.',
+            };
+        }
+
+        if ($meetingChanged && $shift->location_type === 'meeting_point') {
+            $when = $shift->meeting_at ? $shift->meeting_at->format('D, M j, g:i A') : 'a time to be told';
+            $parts[] = "Meeting point: {$shift->meeting_address} at {$when}.";
+        }
+
+        if ($linkChanged) {
+            $parts[] = 'The online link or its instructions changed.';
+        }
+
+        return implode(' ', $parts);
     }
 
     private function buildChangeNote(bool $timeChanged, bool $locationChanged, $oldStart, $oldEnd, $newStart, $newEnd, ?string $oldLocation, ?string $newLocation): string

@@ -37,6 +37,12 @@ class Event extends Model
         'location_address',
         'location_lat',
         'location_lng',
+        'location_type',
+        'meeting_address',
+        'meeting_minutes_before',
+        'meeting_time',
+        'online_link',
+        'online_instructions',
         'starts_at',
         'ends_at',
         'requires_contract',
@@ -52,6 +58,7 @@ class Event extends Model
             'location_lat' => 'decimal:7',
             'location_lng' => 'decimal:7',
             'requires_contract' => 'boolean',
+            'meeting_minutes_before' => 'integer',
         ];
     }
 
@@ -60,6 +67,33 @@ class Event extends Model
     public const PUBLIC = 'public';
 
     public const PRIVATE = 'private';
+
+    /**
+     * When the workers meet on a day that starts at $startsAt: "N minutes before the start" or an
+     * exact time of day (the same day — or the evening before when that time is later than the
+     * start, e.g. a meeting at 23:30 for a 00:30 start). null unless the event has a meeting point.
+     */
+    public function meetingAt($startsAt): ?\Carbon\Carbon
+    {
+        if ($this->location_type !== 'meeting_point') {
+            return null;
+        }
+
+        $start = \Carbon\Carbon::parse($startsAt);
+
+        if ($this->meeting_time) {
+            [$hour, $minute] = array_map('intval', explode(':', $this->meeting_time));
+            $at = $start->copy()->setTime($hour, $minute, 0);
+
+            return $at->greaterThan($start) ? $at->subDay() : $at;
+        }
+
+        if ($this->meeting_minutes_before !== null) {
+            return $start->copy()->subMinutes($this->meeting_minutes_before);
+        }
+
+        return null;
+    }
 
     public function branch(): BelongsTo
     {
@@ -80,6 +114,17 @@ class Event extends Model
     public function activeShifts(): HasMany
     {
         return $this->hasMany(Shift::class)->where('status', '!=', 'cancelled');
+    }
+
+    public function files(): HasMany
+    {
+        return $this->hasMany(EventFile::class);
+    }
+
+    protected static function booted(): void
+    {
+        // The rows go with the event (cascade); this removes the files themselves.
+        static::deleting(fn (Event $event) => $event->files->each->delete());
     }
 
     public function transportGroups(): HasMany

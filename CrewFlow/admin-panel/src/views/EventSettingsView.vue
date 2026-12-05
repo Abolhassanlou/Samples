@@ -245,16 +245,53 @@ async function removeSkill(skill) {
   }
 }
 
+// ── Location: which kinds of place events can have ──────────────────────────
+const LOCATION_KINDS = [
+  { value: 'on_site', label: 'Address — the worker goes there by themselves', hint: 'Most events. One address; the workers find their own way.' },
+  { value: 'meeting_point', label: 'Address + meeting point — everybody meets first', hint: 'The group meets at one place and time (not the start of the event), then goes to the address together.' },
+  { value: 'online', label: 'Online — a link', hint: 'Teaching or meetings on a call. The workers you confirm see the link; applicants do not.' },
+]
+const locationTypes = ref(['on_site', 'meeting_point', 'online'])
+const requireAddress = ref(true)
+const locationLoaded = ref(false)
+const locationSaved = ref(false)
+const locationError = ref('')
+
+function applyLocation(settings) {
+  if (Array.isArray(settings.event_location_types) && settings.event_location_types.length) locationTypes.value = settings.event_location_types
+  requireAddress.value = settings.event_requires_address !== false
+}
+
+async function saveLocation(changed) {
+  locationError.value = ''
+  locationSaved.value = false
+  if (locationTypes.value.length === 0) {
+    locationError.value = 'Keep at least one kind of place.'
+    locationTypes.value = [changed]
+  }
+  try {
+    await updateCompanySettings({ event_location_types: locationTypes.value, event_requires_address: requireAddress.value })
+    locationSaved.value = true
+    setTimeout(() => { locationSaved.value = false }, 2500)
+  } catch (e) {
+    locationError.value = e?.response?.data?.message || 'Could not save. Check your connection and try again.'
+  }
+}
+
 onMounted(async () => {
   loadSkills()
   await loadShiftRoles(true)
   if (!shiftRolesLoaded.value) loadError.value = 'Could not load the roles. Check your connection and try again.'
   try {
-    applyRetention((await fetchCompanySettings()).team_chat_retention_days)
+    const settings = await fetchCompanySettings()
+    applyRetention(settings.team_chat_retention_days)
+    applyLocation(settings)
   } catch {
     retentionError.value = 'Could not load the chat setting.'
+    locationError.value = 'Could not load the location setting.'
   } finally {
     retentionLoaded.value = true
+    locationLoaded.value = true
   }
 })
 
@@ -399,6 +436,33 @@ async function remove(role) {
       <p v-else class="empty">Loading…</p>
     </section>
 
+    <section class="panel panel--next">
+      <h2 class="section-title">Location</h2>
+      <p class="section-lead">
+        What kinds of place your events can have. In the event form you pick one of the kinds you switch on here;
+        with only one switched on there is nothing to pick.
+      </p>
+
+      <label v-for="kind in LOCATION_KINDS" :key="kind.value" class="kind">
+        <input v-model="locationTypes" type="checkbox" :value="kind.value" :disabled="!locationLoaded" @change="saveLocation(kind.value)" />
+        <span>
+          <strong>{{ kind.label }}</strong>
+          <span class="kind-hint">{{ kind.hint }}</span>
+        </span>
+      </label>
+
+      <label class="kind kind--separate">
+        <input v-model="requireAddress" type="checkbox" :disabled="!locationLoaded" @change="saveLocation(locationTypes[0])" />
+        <span>
+          <strong>An event needs an address</strong>
+          <span class="kind-hint">Switch off if your events usually have no place (an online event never needs one).</span>
+        </span>
+      </label>
+
+      <span v-if="locationSaved" class="saved" role="status">Saved ✓</span>
+      <p v-if="locationError" class="error-line" role="alert">{{ locationError }}</p>
+    </section>
+
     <section v-if="!loadError" class="panel panel--next">
       <h2 class="section-title">Team chats</h2>
       <p class="section-lead">
@@ -455,6 +519,31 @@ async function remove(role) {
 
 .panel--next {
   margin-top: 1.25rem;
+}
+
+.kind {
+  display: flex;
+  gap: 0.7rem;
+  align-items: flex-start;
+  margin: 0.9rem 0 0;
+  cursor: pointer;
+}
+
+.kind--separate {
+  margin-top: 1.3rem;
+  padding-top: 1.1rem;
+  border-top: 1px solid var(--color-line);
+}
+
+.kind input {
+  margin-top: 0.25rem;
+}
+
+.kind-hint {
+  display: block;
+  margin-top: 0.1rem;
+  font-size: 0.85rem;
+  color: var(--color-slate);
 }
 
 .retention-row {

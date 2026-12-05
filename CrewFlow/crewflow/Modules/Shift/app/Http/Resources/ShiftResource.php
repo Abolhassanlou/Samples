@@ -7,6 +7,24 @@ use Illuminate\Http\Resources\Json\JsonResource;
 
 class ShiftResource extends JsonResource
 {
+    private function canSeeOnlineLink(Request $request): bool
+    {
+        if ($this->online_link === null && $this->online_instructions === null) {
+            return false;
+        }
+
+        $user = $request->user();
+        if (! $user) {
+            return false;
+        }
+
+        return $user->can('shifts.dispatch')
+            || \Modules\Shift\Models\Assignment::where('shift_id', $this->id)
+                ->where('worker_id', $user->id)
+                ->where('status', 'confirmed')
+                ->exists();
+    }
+
     public function toArray(Request $request): array
     {
         return [
@@ -29,6 +47,14 @@ class ShiftResource extends JsonResource
             'location_address' => $this->location_address,
             'location_lat' => $this->location_lat,
             'location_lng' => $this->location_lng,
+            // Everybody meets here first (location_type = meeting_point), at meeting_at.
+            'meeting_address' => $this->meeting_address,
+            'meeting_at' => $this->meeting_at,
+            // The link of an online event: only for the people who run it and for a worker whose
+            // place on it is confirmed. has_online_link tells everybody else that there will be one.
+            'has_online_link' => $this->online_link !== null,
+            'online_link' => $this->canSeeOnlineLink($request) ? $this->online_link : null,
+            'online_instructions' => $this->canSeeOnlineLink($request) ? $this->online_instructions : null,
             'client_contact_name' => $this->client_contact_name,
             'client_contact_phone' => $this->client_contact_phone,
             'internal_contact_name' => $this->internal_contact_name,

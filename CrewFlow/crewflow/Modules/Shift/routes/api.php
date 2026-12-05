@@ -5,6 +5,7 @@ use Modules\Shift\Http\Controllers\Api\AssignmentController;
 use Modules\Shift\Http\Controllers\Api\CancellationRequestController;
 use Modules\Shift\Http\Controllers\Api\EventBranchAccessController;
 use Modules\Shift\Http\Controllers\Api\EventController;
+use Modules\Shift\Http\Controllers\Api\EventFileController;
 use Modules\Shift\Http\Controllers\Api\EventTeamController;
 use Modules\Shift\Http\Controllers\Api\EventWorkerAccessController;
 use Modules\Shift\Http\Controllers\Api\ShiftController;
@@ -20,6 +21,10 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::get('events/{event}', [EventController::class, 'show']);
     Route::get('events/{event}/shifts', [EventController::class, 'shifts']);
 
+    // Files of an event: admins always, a worker once confirmed (the controller checks).
+    Route::get('events/{event}/files', [EventFileController::class, 'index']);
+    Route::get('events/{event}/files/{file}/download', [EventFileController::class, 'download']);
+
     Route::get('shift-roles', [ShiftRoleController::class, 'index']);
 
     Route::get('shifts', [ShiftController::class, 'index']);
@@ -33,6 +38,9 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::delete('events/{event}', [EventController::class, 'destroy']);
         Route::post('events/{event}/shifts', [EventController::class, 'addShifts']);
         Route::post('events/{event}/cancel', [EventController::class, 'cancel']);
+        Route::post('events/{event}/files', [EventFileController::class, 'store']);
+        Route::post('events/{event}/files/{file}', [EventFileController::class, 'update']);
+        Route::delete('events/{event}/files/{file}', [EventFileController::class, 'destroy']);
 
         Route::post('shift-roles', [ShiftRoleController::class, 'store']);
         Route::put('shift-roles/{shift_role}', [ShiftRoleController::class, 'update']);

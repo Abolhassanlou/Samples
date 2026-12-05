@@ -11,16 +11,29 @@ export function fetchWorkConfirmations() {
   return client.get('work-confirmations').then((r) => r.data.data)
 }
 
-// Hand in the real hours of a shift with the confirmation signed by the client (photo / PDF).
+// Hand in the real hours of a shift; the confirmation signed by the client (photo / PDF) is optional.
 export function submitWorkConfirmation(assignmentId, { startedAt, endedAt, breakMinutes, file }) {
+  return client
+    .post(`assignments/${assignmentId}/work-confirmation`, hoursForm({ startedAt, endedAt, breakMinutes, file }), MULTIPART)
+    .then((r) => r.data.data)
+}
+
+// Change what was handed in — only until the company approves it. No file = the one already there stays.
+export function updateWorkConfirmation(confirmationId, { startedAt, endedAt, breakMinutes, file }) {
+  return client
+    .post(`work-confirmations/${confirmationId}`, hoursForm({ startedAt, endedAt, breakMinutes, file }), MULTIPART)
+    .then((r) => r.data.data)
+}
+
+const MULTIPART = { headers: { 'Content-Type': 'multipart/form-data' } }
+
+function hoursForm({ startedAt, endedAt, breakMinutes, file }) {
   const formData = new FormData()
   formData.append('started_at', startedAt)
   formData.append('ended_at', endedAt)
   formData.append('break_minutes', String(breakMinutes || 0))
-  formData.append('file', file)
-  return client
-    .post(`assignments/${assignmentId}/work-confirmation`, formData, { headers: { 'Content-Type': 'multipart/form-data' } })
-    .then((r) => r.data.data)
+  if (file) formData.append('file', file)
+  return formData
 }
 
 // The file needs the Bearer token, so it is fetched as a blob and saved through a temporary link.

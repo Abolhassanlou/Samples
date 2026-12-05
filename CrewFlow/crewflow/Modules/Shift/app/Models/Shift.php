@@ -43,6 +43,10 @@ class Shift extends Model
         'location_address',
         'location_lat',
         'location_lng',
+        'meeting_address',
+        'meeting_at',
+        'online_link',
+        'online_instructions',
         'client_contact_name',
         'client_contact_phone',
         'internal_contact_name',
@@ -65,6 +69,7 @@ class Shift extends Model
         return [
             'starts_at' => 'datetime',
             'ends_at' => 'datetime',
+            'meeting_at' => 'datetime',
             'hourly_rate' => 'decimal:2',
             'fixed_amount' => 'decimal:2',
             'client_billing_rate' => 'decimal:2',

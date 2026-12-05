@@ -5,6 +5,7 @@
 import { computed, ref } from 'vue'
 import { byDay, eventDates, formatHours, formatFullDate, groupName } from '@/utils/eventGroups'
 import { rateLabel } from '@/utils/shiftFormat'
+import WorkHoursBox from '@/components/WorkHoursBox.vue'
 
 const props = defineProps({
   group: { type: Object, default: null }, // from groupByEvent(), or null (closed)
@@ -124,6 +125,9 @@ const cancelAsked = (entry) => entry.kind === 'assignment' && entry.status === '
             <button v-if="canCancel(entry)" type="button" class="act act--danger" @click="emit('cancel', entry)">I can't come</button>
             <span v-if="cancelAsked(entry)" class="asked">Cancellation requested — waiting for the company</span>
           </div>
+
+          <!-- A confirmed shift: after it has started, the hours are handed in right here. -->
+          <WorkHoursBox v-if="mode === 'mine' && entry.kind === 'assignment' && entry.status === 'confirmed' && hasStarted(entry)" :entry="entry" />
 
           <template v-if="mode === 'available'">
             <div v-if="entry.positions?.length" class="positions">

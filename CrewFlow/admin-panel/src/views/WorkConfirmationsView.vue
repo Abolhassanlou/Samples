@@ -120,7 +120,8 @@ async function openFile(row) {
             <div class="what">{{ title(row) }}</div>
             <div class="planned">Planned: {{ dateTime(row.scheduled_starts_at) }} – {{ time(row.scheduled_ends_at) }}</div>
           </div>
-          <button type="button" class="ghost" @click="openFile(row)">Open confirmation</button>
+          <button v-if="row.has_file" type="button" class="ghost" @click="openFile(row)">Open confirmation</button>
+          <span v-else class="nofile">No signed confirmation attached</span>
         </div>
 
         <template v-if="tab === 'submitted' && forms[row.id]">
@@ -328,5 +329,10 @@ async function openFile(row) {
   border: 1px solid var(--color-line);
   border-radius: 8px;
   cursor: pointer;
+}
+.nofile {
+  font-size: 0.74rem;
+  font-style: italic;
+  color: var(--color-slate);
 }
 </style>
