@@ -362,34 +362,81 @@ Das Worker-Portal ist für das Smartphone gedacht und hat unten eine Leiste mit 
 
 ### `Home`
 
-Ihre kommenden Einsätze auf einen Blick. Bei Einsätzen mit Treffpunkt steht die **Treffzeit** direkt dabei.
+Die Startseite begrüßt Sie mit Ihrem Namen und dem heutigen Datum und zeigt:
+
+- **Next shift** – Ihren nächsten Einsatz mit Wochentag, Titel, Uhrzeit und Adresse. Bei Einsätzen mit Treffpunkt steht die **Treffzeit** direkt dabei.
+- **Coming up** – die weiteren anstehenden Einsätze.
+- Einen Hinweis, wenn Sie Interesse an Schichten gezeigt haben und auf eine Antwort warten (mit Link `View in Jobs`).
+
+![Home: nächster Einsatz und kommende Einsätze](images/app-home.png)
 
 ### `Jobs`
 
-Verfügbare Events, für die Sie sich interessieren können. Öffnen Sie ein Event für Details und melden Sie Interesse an. Die Disposition entscheidet danach über die Zuweisung.
+Hier finden Sie Jobs, für die Sie sich bewerben können. Oben stehen Ihr Name und der Firmencode. Mit dem Suchfeld (`Search jobs...`) suchen Sie nach Titeln. Über das **Filter-Symbol** rechts wählen Sie, was angezeigt wird:
+
+| Filter | Bedeutung |
+|---|---|
+| `All jobs` | alles |
+| `Express interest jobs` | ab heute, offen für Bewerbungen (Standardansicht) |
+| `My jobs` | Jobs, die Sie schon gearbeitet haben |
+| `Confirmed jobs` | bestätigt – Sie müssen sie noch leisten |
+| `Unconfirmed jobs` | Sie haben sich beworben, aber noch keine Bestätigung |
+
+Öffnen Sie einen Job für Details und melden Sie Interesse an. Die Disposition entscheidet danach über die Zuweisung.
+
+![Jobs: Suche und Filter](images/app-jobs.png)
 
 ### `Calendar`
 
-Ihre Einsätze im Kalender.
+Der Kalender hat zwei Reiter.
+
+**`My shifts`** zeigt Ihre Einsätze im Monatskalender. Oben filtern Sie mit `All`, `Confirmed` (bestätigt), `Pending` (offen/zur Bestätigung) oder `Open` (freie Schichten). Mit `‹` `›` wechseln Sie den Monat. Die Markierungen bedeuten:
+
+- **grün gefüllt** – Ihre bestätigte Schicht
+- **orange gefüllt** – Sie warten auf jemanden (Bestätigung oder Antwort)
+- **Ring** – offene Schichten, die Sie übernehmen könnten
+
+Tippen Sie auf einen Tag, erscheinen darunter unter `Your shifts` die Einsätze dieses Tages.
+
+![Calendar: My shifts](images/app-calendar-shifts.png)
+
+**`My availability`** ist Ihre Verfügbarkeit. Das Büro sieht sie bei der Planung, und sie entscheidet mit darüber, ob Sie für einen Zeitpunkt vorgeschlagen werden.
+
+1. Wählen Sie mit `‹` `›` eine **Woche**.
+2. Tippen Sie auf die Zeiten, an denen Sie arbeiten können. Mit **`1 h`**, **`30 min`** oder **`15 min`** stellen Sie die Feinheit ein (z. B. wenn Sie um Viertel nach beginnen).
+3. Ein Tipp auf einen **Tag** oder eine **Uhrzeit** schaltet die ganze Spalte bzw. Zeile auf einmal um.
+4. Mit `Save` speichern Sie. Sie werden gefragt, ob die Verfügbarkeit **für weitere Wochen** wiederholt werden soll.
+
+Zeiten, in denen Sie bereits eingeteilt sind, erscheinen **grün schraffiert**.
+
+![Calendar: My availability](images/app-calendar-availability.png)
 
 ### `Hours`
 
 Ihre vom Büro freigegebenen Arbeitsstunden (siehe [unten](#freigegebene-stunden-ansehen)).
 
+![Hours: freigegebene Arbeitsstunden](images/app-hours.png)
+
 ### `Chat`
 
-Nachrichten mit dem Büro und den Team-Chats Ihrer Events.
+Hier stehen Ihre Unterhaltungen: Nachrichten vom Büro (z. B. „Admin User“) und die **Team-Chats** Ihrer Events. Zu jedem Event gibt es einen Team-Chat („Hotel Luxury Team“) und, je nach Einteilung, einen Chat pro Tag und Gruppe (z. B. „Das Weitzer Service · Team 1 · 11 Dec“). Neue Chats ohne Nachrichten zeigen `No messages yet`.
+
+![Chat: Team-Chats und Nachrichten](images/app-chat.png)
 
 ### `Profile`
 
-Ihr Ausweis (Name und Firma) und folgende Bereiche zum Aufklappen:
+Oben steht Ihr Ausweis mit Name und Firmencode; rechts daneben `Sign out` (abmelden). Darunter folgen Bereiche, die Sie mit `+` aufklappen:
 
-- **Persönliche Angaben**: Name, Telefon, Geburtsdatum, Staatsangehörigkeit, Sprachen, Sozialversicherungsnummer u. a. Pflichtfelder sind markiert.
-- **Adresse** und **Bankverbindung**
-- **Skills**: Fragen zu Ihren Qualifikationen
-- **Persönliche Dokumente**: eine Liste mit einem Upload-Platz je Dokumenttyp (z. B. Foto, Pass, Versicherungskarte, Arbeitserlaubnis)
-- **Verträge**: Ihre Vertragshistorie; Verträge im Status „zur Unterschrift“ können Sie dort unterschreiben
-- **Abmelden** (Logout)
+- **`My info`** – persönliche Angaben, Adresse, Bankverbindung, persönliche Dokumente, Zertifikate und Ihr Vertrag:
+  - *Persönliche Angaben*: Name, Telefon, Geburtsdatum, Staatsangehörigkeit, Sprachen, Sozialversicherungsnummer u. a. Pflichtfelder sind markiert.
+  - *Adresse* und *Bankverbindung*
+  - *Persönliche Dokumente*: eine Liste mit einem Upload-Platz je Dokumenttyp (z. B. Foto, Pass, Versicherungskarte, Arbeitserlaubnis)
+  - *Verträge*: Ihre Vertragshistorie; Verträge im Status „zur Unterschrift“ können Sie dort unterschreiben
+- **`Skills`** – Fragen zu Ihren Qualifikationen (z. B. Auto, Führerschein, Erfahrung, Sprachen und alles, was Ihre Firma zusätzlich abfragt)
+- **`Work documents`** – Arbeitsbestätigungen (unterschriebene Stunden) und Einsatzvereinbarungen
+- **`Accounting`** (Stunden dieses Monats je Schicht bzw. Event), **`Payroll`** (Lohnberechnung zu den Stunden), **`Share app`** (Ihr Empfehlungscode) und **`Settings`** – diese Bereiche sind noch im Aufbau.
+
+![Profile: Ausweis und Bereiche](images/app-profile.png)
 
 Läuft ein Dokument oder eine Qualifikation bald ab, sollten Sie es rechtzeitig erneuern – das Büro sieht solche Fälle im Dashboard.
 
@@ -428,7 +475,7 @@ Solange das Büro noch nicht freigegeben hat, können Sie Ihre Eingaben **jederz
 
 ### Freigegebene Stunden ansehen
 
-Unter **`Hours`** sehen Sie, was das Büro freigegeben hat – pro Tag, mit Monatssummen. Die Ansicht öffnet sich auf dem **ganzen Jahr**, nach Monaten gegliedert. Mit der Schaltfläche `Month` wechseln Sie auf einen einzelnen Monat.
+Unter **`Hours`** sehen Sie, was das Büro freigegeben hat – pro Tag, mit Monatssummen. Die Ansicht öffnet sich auf dem **ganzen Jahr**, nach Monaten gegliedert. Mit der Schaltfläche `Month` wechseln Sie auf einen einzelnen Monat; `All data` zeigt wieder das ganze Jahr.
 
 Haben Sie die Stunden geändert bekommen, steht dabei **„Die Firma hat Ihre Stunden korrigiert“** und gegebenenfalls eine Notiz des Büros.
 
