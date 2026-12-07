@@ -117,6 +117,9 @@ class ShiftNotifier
         $shift = $assignment->shift;
         $title = $shift->title;
         $unconfirmed = $assignment->status === 'pending_worker_confirmation';
+        // With a meeting point the reminder is about being there, not about the shift's start.
+        $meets = $shift->location_type === 'meeting_point' && $shift->meeting_at !== null;
+        $thing = $meets ? 'you meet' : 'your shift starts';
 
         return match ($kind) {
             'assigned' => [
@@ -172,13 +175,13 @@ class ShiftNotifier
             ],
             'reminder_day' => [
                 'subject' => "Tomorrow: {$title}",
-                'headline' => 'Reminder: your shift starts in about a day.',
+                'headline' => "Reminder: {$thing} in about a day.",
                 'lines' => $unconfirmed ? ["You haven't confirmed this shift yet — please do."] : [],
                 'action' => $unconfirmed ? 'Confirm it here' : 'See your shifts',
             ],
             'reminder_hour' => [
                 'subject' => "Starting soon: {$title}",
-                'headline' => 'Reminder: your shift starts in about an hour.',
+                'headline' => "Reminder: {$thing} in about an hour.",
                 'lines' => $unconfirmed ? ["You haven't confirmed this shift yet — please do."] : [],
                 'action' => $unconfirmed ? 'Confirm it here' : 'See your shifts',
             ],

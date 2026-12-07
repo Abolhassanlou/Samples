@@ -1,13 +1,13 @@
 <script setup>
-// Working hours: what the company approved (or corrected), per day. Shows the current month; "All data"
-// shows a whole year, month by month.
+// Working hours: what the company approved (or corrected), per day. Opens on the whole year, month by month,
+// so nothing approved is hidden; "Month" shows just one month.
 import { ref, computed, watch, onMounted } from 'vue'
 import AppShell from '@/components/layout/AppShell.vue'
 import { fetchWorkHours } from '@/api/workConfirmations'
 import { formatTime } from '@/utils/eventGroups'
 
 const now = new Date()
-const mode = ref('month') // 'month' | 'year'
+const mode = ref('year') // 'month' | 'year'
 const year = ref(now.getFullYear())
 const month = ref(now.getMonth()) // 0-11
 const entries = ref([])

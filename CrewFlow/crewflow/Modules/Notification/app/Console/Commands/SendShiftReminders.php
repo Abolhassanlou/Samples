@@ -50,7 +50,8 @@ class SendShiftReminders extends Command
 
         $assignments = Assignment::where('status', 'confirmed')
             ->whereHas('shift', function ($query) use ($windowStart, $windowEnd) {
-                $query->whereBetween('starts_at', [$windowStart, $windowEnd]);
+                // The gather time: the meeting time when the shift has a meeting point, else its start.
+                $query->whereRaw('COALESCE(shifts.meeting_at, shifts.starts_at) BETWEEN ? AND ?', [$windowStart, $windowEnd]);
             })
             ->with(['shift', 'worker'])
             ->get();
@@ -65,12 +66,12 @@ class SendShiftReminders extends Command
                 continue;
             }
 
-            $alarms->notify(
-                $assignment->worker,
-                $type,
-                "Reminder: your shift \"{$assignment->shift->title}\" starts in {$label}, at {$assignment->shift->starts_at}.",
-                $assignment->shift
-            );
+            $shift = $assignment->shift;
+            $text = $shift->location_type === 'meeting_point' && $shift->meeting_at
+                ? "Reminder: meet for your shift \"{$shift->title}\" in {$label}, at ".Carbon::parse($shift->meeting_at)->format('H:i').($shift->meeting_address ? " — {$shift->meeting_address}" : '').'.'
+                : "Reminder: your shift \"{$shift->title}\" starts in {$label}, at {$shift->starts_at}.";
+
+            $alarms->notify($assignment->worker, $type, $text, $shift);
         }
     }
 }

@@ -7,8 +7,10 @@ use Illuminate\Http\Request;
 use Modules\Core\Http\Controllers\Controller;
 use Modules\Core\Traits\ApiResponse;
 use Modules\Employee\Http\Resources\WorkerDirectoryResource;
-use Modules\Employee\Http\Resources\WorkerExpiringDocumentResource;
+use Modules\Employee\Models\CustomFieldAnswer;
 use Modules\Employee\Models\Worker;
+use Modules\Employee\Models\WorkerDocument;
+use Modules\Employee\Models\WorkerQualification;
 
 /**
  * A dispatcher-facing search/filter directory — deliberately distinct
@@ -171,25 +173,88 @@ class WorkerDirectoryController extends Controller
     }
 
     /**
-     * Powers the admin dashboard's "expiring/expired documents" list —
-     * every worker with a work_authorization_expiry_date already past,
-     * OR due within the next 30 days, oldest/most-urgent first. This is
-     * deliberately a plain list an admin sees on every login, not an
-     * email — see the Authentication module if that's ever wanted later
-     * (nothing here sends anything; it's a pull, not a push).
-     *
-     * 30 days is a fixed threshold for now, not a per-company setting.
+     * Powers the admin dashboard's "needs attention" list — everything of a worker that is already
+     * past its last valid day, or ends within the next 30 days, most urgent first:
+     *   - the work authorization (passport / ID / visa),
+     *   - the certificates the worker uploaded (a certificate renewed by a newer upload with the same
+     *     name is not listed any more),
+     *   - qualifications with a "valid until" (licences, first aid …),
+     *   - the questions with a "valid until" (driving licence, skills with an expiry).
+     * A plain list the admin sees on every login — nothing is sent (a pull, not a push). 30 days is a
+     * fixed threshold for now, not a per-company setting.
      */
     public function expiringDocuments(Request $request)
     {
-        $threshold = now()->addDays(30)->toDateString();
+        $limit = Carbon::now()->addDays(30)->startOfDay();
+        $rows = collect();
 
-        $workers = Worker::with('user')
+        // 1. Work authorization
+        Worker::with('user')
             ->whereNotNull('work_authorization_expiry_date')
-            ->whereDate('work_authorization_expiry_date', '<=', $threshold)
-            ->orderBy('work_authorization_expiry_date')
-            ->get();
+            ->whereDate('work_authorization_expiry_date', '<=', $limit->toDateString())
+            ->get()
+            ->each(function ($w) use ($rows) {
+                if (! $w->user) {
+                    return;
+                }
+                $rows->push($this->expiryRow($w->user, 'work_authorization', 'Work authorization', $w->work_authorization_type ?: 'Work authorization', $w->work_authorization_expiry_date) + [
+                    'work_authorization_status' => $w->work_authorization_status,
+                    'work_authorization_type' => $w->work_authorization_type,
+                    'work_authorization_expiry_date' => $w->work_authorization_expiry_date,
+                ]);
+            });
 
-        return $this->success(WorkerExpiringDocumentResource::collection($workers));
+        // 2. Certificates: per worker and name only the one that lasts longest (a renewal replaces the old one).
+        WorkerDocument::with('worker')
+            ->where('document_type', 'certificate')
+            ->whereNotNull('expires_at')
+            ->where('review_status', '!=', 'rejected')
+            ->get()
+            ->groupBy(fn ($d) => $d->worker_id.'|'.mb_strtolower(trim((string) $d->title)))
+            ->map(fn ($group) => $group->sortByDesc('expires_at')->first())
+            ->filter(fn ($d) => $d->worker && $d->expires_at->lte($limit))
+            ->each(fn ($d) => $rows->push($this->expiryRow($d->worker, 'certificate', 'Certificate', $d->title ?: 'Certificate', $d->expires_at)));
+
+        // 3. Qualifications with an end date. Skills are covered by their question (4).
+        WorkerQualification::with(['worker', 'qualification'])
+            ->whereNotNull('valid_until')
+            ->whereDate('valid_until', '<=', $limit->toDateString())
+            ->whereHas('qualification', fn ($q) => $q->whereNull('custom_field_definition_id'))
+            ->get()
+            ->each(function ($q) use ($rows) {
+                if ($q->worker && $q->qualification) {
+                    $rows->push($this->expiryRow($q->worker, 'qualification', 'Qualification', $q->qualification->name, $q->valid_until));
+                }
+            });
+
+        // 4. Answers with an end date, only where the question was really answered.
+        CustomFieldAnswer::with(['worker', 'fieldDefinition'])
+            ->whereNotNull('valid_until')
+            ->whereDate('valid_until', '<=', $limit->toDateString())
+            ->whereHas('fieldDefinition', fn ($q) => $q->where('is_active', true)->where('has_expiry', true))
+            ->get()
+            ->filter(fn ($a) => $a->worker && ! in_array(trim((string) $a->value), ['', '[]', 'false', '0', 'null'], true))
+            ->each(fn ($a) => $rows->push($this->expiryRow($a->worker, 'answer', 'Question', $a->fieldDefinition->label, $a->valid_until)));
+
+        return $this->success($rows->sortBy('expiry_date')->values()->take(300));
+    }
+
+    /** One line of the list: who, what kind of document, which one, and its last valid day. */
+    private function expiryRow($user, string $kind, string $kindLabel, string $label, $date): array
+    {
+        $day = Carbon::parse($date)->startOfDay();
+
+        return [
+            'key' => $kind.'-'.$user->id.'-'.md5($label),
+            'user_id' => $user->id,
+            'personnel_number' => $user->personnel_number,
+            'name' => $user->name,
+            'kind' => $kind,
+            'kind_label' => $kindLabel,
+            'label' => $label,
+            'expiry_date' => $day->toDateString(),
+            // Expired once the last valid day is over — the same rule as WorkerEligibility.
+            'is_expired' => $day->lt(today()),
+        ];
     }
 }

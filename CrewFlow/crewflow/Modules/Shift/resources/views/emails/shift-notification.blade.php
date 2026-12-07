@@ -10,6 +10,10 @@ Hi {!! $workerName !!},
 @endforeach
 Shift:    {!! $shift->title !!}
 When:     {!! $when !!}
+@if ($shift->location_type === 'meeting_point' && $shift->meeting_address)
+Meeting:  {!! $shift->meeting_address !!}@if ($shift->meeting_at), {!! \Carbon\Carbon::parse($shift->meeting_at)->format('H:i') !!}@endif
+
+@endif
 @if ($shift->location_address)
 Where:    {!! $shift->location_address !!}
 @endif

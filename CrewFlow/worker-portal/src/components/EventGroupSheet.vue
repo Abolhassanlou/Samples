@@ -3,7 +3,7 @@
 // shifts (groups) in it. 'available': apply per shift, or for all of them at once.
 // 'mine': the worker's own shifts with their status; tapping one opens its usual details.
 import { computed, ref } from 'vue'
-import { byDay, eventDates, formatHours, formatFullDate, groupName } from '@/utils/eventGroups'
+import { byDay, eventDates, formatHours, formatFullDate, formatTime, groupName } from '@/utils/eventGroups'
 import { rateLabel } from '@/utils/shiftFormat'
 import WorkHoursBox from '@/components/WorkHoursBox.vue'
 
@@ -56,6 +56,12 @@ function status(entry) {
 
 const name = (entry) => groupName(shiftOf(entry), props.group.title)
 
+// A shift with a meeting point: everybody is there before it starts, at this time.
+const meetAt = (entry) => {
+  const shift = shiftOf(entry)
+  return shift.location_type === 'meeting_point' && shift.meeting_at ? formatTime(shift.meeting_at) : ''
+}
+
 // What the worker can do with one of their own shifts, right here:
 //   an interest not answered yet → take it back;  an assignment waiting for them → confirm it;
 //   a confirmed shift that has not started yet → say they cannot come (a request with a reason).
@@ -107,6 +113,7 @@ const cancelAsked = (entry) => entry.kind === 'assignment' && entry.status === '
               <span class="row-time">{{ formatHours(shiftOf(entry)) }}</span>
             </span>
             <span class="row-date">{{ formatFullDate(shiftOf(entry).starts_at) }}</span>
+            <span v-if="meetAt(entry)" class="row-meet">Meet at {{ meetAt(entry) }}<template v-if="shiftOf(entry).meeting_address"> · {{ shiftOf(entry).meeting_address }}</template></span>
             <span class="row-sub">
               <template v-if="mode === 'available'">{{ entry.confirmed_count }}/{{ entry.quantity_needed }} filled</template>
               <span v-if="rateLabel(shiftOf(entry))" class="rate">{{ rateLabel(shiftOf(entry)) }}</span>
@@ -502,5 +509,10 @@ button.row-main {
   line-height: 1.45;
   white-space: pre-line;
   color: var(--color-ink);
+}
+.row-meet {
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: var(--color-green);
 }
 </style>

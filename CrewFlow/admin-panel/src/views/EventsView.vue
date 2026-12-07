@@ -387,7 +387,7 @@ async function handleCreate() {
         </tr>
       </thead>
       <tbody>
-        <tr v-for="e in rows" :key="e.id">
+        <tr v-for="e in rows" :key="e.id" :class="{ 'event-row--draft': e.visibility === 'draft' && !e.cancelled }" :title="e.visibility === 'draft' && !e.cancelled ? 'Not published — workers cannot see it yet' : undefined">
           <td>
             <router-link :to="{ name: 'event', params: { id: e.id } }" class="event-link">{{ e.title }}</router-link>
             <span v-if="e.cancelled" class="chip chip--cancelled">Cancelled</span>
@@ -656,6 +656,16 @@ async function handleCreate() {
   border-bottom: none;
 }
 
+/* An event that is not published yet (draft): pale yellow with diagonal stripes — "unfinished", and not the
+   orange of "Admin assign". */
+.events-table tr.event-row--draft td {
+  background: repeating-linear-gradient(-45deg, rgba(250, 204, 21, 0.2) 0 10px, rgba(250, 204, 21, 0.08) 10px 20px);
+}
+
+.events-table tr.event-row--draft td:first-child {
+  box-shadow: inset 4px 0 0 #d4b106;
+}
+
 .event-link {
   font-weight: 600;
   color: var(--color-ink);
@@ -703,6 +713,12 @@ async function handleCreate() {
   cursor: pointer;
   background: rgba(74, 90, 106, 0.12);
   color: var(--color-slate);
+}
+
+.visibility-select.chip--draft {
+  background: #fff;
+  border: 1px dashed #b39500;
+  color: #7a6600;
 }
 
 .visibility-select.chip--public {

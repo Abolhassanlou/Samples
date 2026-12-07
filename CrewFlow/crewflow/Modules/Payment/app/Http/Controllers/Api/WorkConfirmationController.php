@@ -6,11 +6,13 @@ use Carbon\Carbon;
 use Illuminate\Http\Request;
 use Illuminate\Routing\Controller;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\Storage;
 use Modules\Core\Traits\ApiResponse;
 use Modules\Payment\Models\CompletionProof;
 use Modules\Payment\Models\WorkConfirmation;
 use Modules\Payment\Models\WorkLog;
+use Modules\Payment\Models\WorkLogCost;
 use Modules\Shift\Models\Assignment;
 
 /**
@@ -253,6 +255,221 @@ class WorkConfirmationController extends Controller
     }
 
     /**
+     * Makes the hours count: WorkLog (pay, client billing), the proof, the assignment turns "completed" and the
+     * confirmation is approved. Used by approve() and by enter(). Returns the net hours.
+     */
+    private function finalize(WorkConfirmation $confirmation, Carbon $start, Carbon $end, int $break, ?string $note, int $reviewerId): float
+    {
+        $assignment = $confirmation->assignment;
+        $shift = $assignment->shift;
+        $hours = WorkConfirmation::hoursBetween($start, $end, $break);
+
+        DB::transaction(function () use ($confirmation, $assignment, $shift, $start, $end, $break, $hours, $note, $reviewerId) {
+            $baseAmount = $shift->rate_type === 'hourly'
+                ? round($hours * $this->hourlyRateFor($assignment), 2)
+                : (float) $shift->fixed_amount;
+            $transport = (float) ($assignment->transport_amount ?? 0);
+
+            WorkLog::updateOrCreate(['assignment_id' => $assignment->id], [
+                'worker_id' => $assignment->worker_id,
+                'shift_id' => $shift->id,
+                'hours_worked' => $hours,
+                'base_amount' => $baseAmount,
+                'transport_amount' => $transport,
+                'total_amount' => $baseAmount + $transport,
+                'work_date' => $start->toDateString(),
+            ]);
+
+            CompletionProof::updateOrCreate(['assignment_id' => $assignment->id], [
+                'proof_type' => $confirmation->file_path ? 'uploaded_document' : 'hours_only',
+                'file_path' => $confirmation->file_path,
+            ]);
+
+            $assignment->update(['status' => 'completed']);
+
+            $confirmation->update([
+                'started_at' => $start,
+                'ended_at' => $end,
+                'break_minutes' => $break,
+                'status' => 'approved',
+                'reviewed_by' => $reviewerId,
+                'reviewed_at' => now(),
+                'admin_note' => $note,
+            ]);
+        });
+
+        return $hours;
+    }
+
+    /**
+     * Confirmed shifts that have started but where the worker has handed in nothing — the company can enter
+     * the hours for them (see enter()).
+     */
+    public function missing(Request $request)
+    {
+        $assignments = Assignment::where('status', 'confirmed')
+            ->whereDoesntHave('shift', fn ($q) => $q->where('status', 'cancelled'))
+            ->whereHas('shift', fn ($q) => $q->where('starts_at', '<=', now()))
+            ->whereNotIn('id', WorkConfirmation::select('assignment_id'))
+            ->with(['worker', 'shift.event'])
+            ->get()
+            ->sortByDesc(fn ($a) => $a->shift->starts_at)
+            ->take(200);
+
+        return $this->success($assignments->map(fn ($a) => [
+            'assignment_id' => $a->id,
+            'worker_id' => $a->worker_id,
+            'worker_name' => $a->worker?->name,
+            'event_title' => $a->shift->event?->title,
+            'shift_title' => $a->shift->title,
+            'scheduled_starts_at' => $a->shift->starts_at,
+            'scheduled_ends_at' => $a->shift->ends_at,
+        ])->values());
+    }
+
+    /**
+     * The company enters the hours itself for a worker who did not hand them in, and approves them in one go
+     * (started_at / ended_at / break_minutes, optional admin_note). The worker then sees them as approved.
+     */
+    public function enter(Request $request, Assignment $assignment)
+    {
+        if ($assignment->status !== 'confirmed') {
+            return $this->error('Only a confirmed shift can get hours.', 422);
+        }
+        if (WorkConfirmation::where('assignment_id', $assignment->id)->exists()) {
+            return $this->error('Hours were already handed in for this shift — approve them instead.', 422);
+        }
+        if ($assignment->shift->starts_at->isFuture()) {
+            return $this->error('This shift has not started yet.', 422);
+        }
+
+        $data = $request->validate([
+            'started_at' => ['required', 'date'],
+            'ended_at' => ['required', 'date', 'after:started_at'],
+            'break_minutes' => ['nullable', 'integer', 'min:0', 'max:1440'],
+            'admin_note' => ['nullable', 'string', 'max:1000'],
+        ]);
+
+        $start = Carbon::parse($data['started_at']);
+        $end = Carbon::parse($data['ended_at']);
+        $break = (int) ($data['break_minutes'] ?? 0);
+
+        if ($problem = $this->hoursProblem($start, $end, $break)) {
+            return $this->error($problem, 422);
+        }
+
+        $confirmation = WorkConfirmation::create([
+            'assignment_id' => $assignment->id,
+            'worker_id' => $assignment->worker_id,
+            'shift_id' => $assignment->shift_id,
+            'started_at' => $start,
+            'ended_at' => $end,
+            'break_minutes' => $break,
+            'submitted_started_at' => $start,
+            'submitted_ended_at' => $end,
+            'submitted_break_minutes' => $break,
+            'status' => 'submitted',
+        ]);
+
+        $hours = $this->finalize(
+            $confirmation, $start, $end, $break,
+            filled($data['admin_note'] ?? null) ? $data['admin_note'] : 'Hours entered by the company.',
+            $request->user()->id,
+        );
+
+        return $this->success(['id' => $confirmation->id, 'hours' => $hours], 'Hours entered and approved', 201);
+    }
+
+    /**
+     * Corrects hours that were already approved (start / end / break, optional admin_note). The WorkLog follows —
+     * the worker's pay with the same hourly rate as before — and so does the client's pending bill. Refused once the
+     * client's bill for these hours is paid.
+     */
+    public function correct(Request $request, WorkConfirmation $confirmation)
+    {
+        if (! $confirmation->isApproved()) {
+            return $this->error('Only approved hours can be corrected here — approve them first.', 422);
+        }
+
+        $data = $request->validate([
+            'started_at' => ['required', 'date'],
+            'ended_at' => ['required', 'date', 'after:started_at'],
+            'break_minutes' => ['nullable', 'integer', 'min:0', 'max:1440'],
+            'admin_note' => ['nullable', 'string', 'max:1000'],
+        ]);
+
+        $start = Carbon::parse($data['started_at']);
+        $end = Carbon::parse($data['ended_at']);
+        $break = (int) ($data['break_minutes'] ?? 0);
+
+        if ($problem = $this->hoursProblem($start, $end, $break)) {
+            return $this->error($problem, 422);
+        }
+
+        $log = WorkLog::where('assignment_id', $confirmation->assignment_id)->first();
+
+        if ($log && $this->clientAlreadyPaid($log)) {
+            return $this->error('The client already paid the bill for these hours — they can no longer be changed here.', 422);
+        }
+
+        $hours = WorkConfirmation::hoursBetween($start, $end, $break);
+
+        DB::transaction(function () use ($confirmation, $log, $start, $end, $break, $hours, $data, $request) {
+            if ($log) {
+                $shift = $confirmation->shift;
+                $base = (float) $log->base_amount;
+                // A fixed part set by hand (or the fixed amount of a fixed shift) stays as it is; only the hourly part follows the hours.
+                $fixedPart = $log->fixed_part !== null ? (float) $log->fixed_part : ($shift->rate_type === 'fixed' ? $base : 0.0);
+                $hourlyPart = max(0.0, $base - $fixedPart);
+
+                if ($log->fixed_part === null && $shift->rate_type === 'fixed') {
+                    $rate = 0.0;
+                } elseif ((float) $log->hours_worked > 0 && $hourlyPart > 0) {
+                    // Same hourly rate as when it was approved — a later change of the shift's rate must not change old pay.
+                    $rate = $hourlyPart / (float) $log->hours_worked;
+                } else {
+                    $rate = $log->fixed_part !== null ? 0.0 : $this->hourlyRateFor($confirmation->assignment);
+                }
+
+                $base = round($hours * $rate, 2) + $fixedPart;
+
+                $log->update([
+                    'hours_worked' => $hours,
+                    'base_amount' => $base,
+                    'total_amount' => $base + (float) $log->transport_amount + (float) WorkLogCost::where('work_log_id', $log->id)->sum('amount'),
+                    'work_date' => $start->toDateString(),
+                ]);
+            }
+
+            $confirmation->update([
+                'started_at' => $start,
+                'ended_at' => $end,
+                'break_minutes' => $break,
+                'admin_note' => $data['admin_note'] ?? null,
+                'reviewed_by' => $request->user()->id,
+            ]);
+        });
+
+        return $this->success(['id' => $confirmation->id, 'hours' => $hours], 'Hours corrected');
+    }
+
+    /** The pay per hour of this worker's role on the shift (the position's own rate), else the shift's rate. */
+    private function hourlyRateFor(Assignment $assignment): float
+    {
+        return (float) ($assignment->position?->hourly_rate ?? $assignment->shift->hourly_rate ?? 0);
+    }
+
+    /** The Transaction module keeps the client's bill; Payment only peeks at it, and only when it exists. */
+    private function clientAlreadyPaid(WorkLog $log): bool
+    {
+        if (! Schema::hasTable('transactions') || ! Schema::hasColumn('transactions', 'work_log_id')) {
+            return false;
+        }
+
+        return DB::table('transactions')->where('work_log_id', $log->id)->where('status', 'paid')->exists();
+    }
+
+    /**
      * Approves the hours, optionally corrected (started_at / ended_at / break_minutes). This is the
      * moment the shift counts as worked: WorkLog (pay, client billing), the proof, and the
      * assignment turns "completed". Once approved it is final.
@@ -281,43 +498,7 @@ class WorkConfirmationController extends Controller
             return $this->error('Check the hours: at most 24 hours, and the break must be shorter than the shift.', 422);
         }
 
-        $assignment = $confirmation->assignment;
-        $shift = $assignment->shift;
-        $hours = WorkConfirmation::hoursBetween($start, $end, $break);
-
-        DB::transaction(function () use ($confirmation, $assignment, $shift, $start, $end, $break, $hours, $data, $request) {
-            $baseAmount = $shift->rate_type === 'hourly'
-                ? round($hours * (float) $shift->hourly_rate, 2)
-                : (float) $shift->fixed_amount;
-            $transport = (float) ($assignment->transport_amount ?? 0);
-
-            WorkLog::updateOrCreate(['assignment_id' => $assignment->id], [
-                'worker_id' => $assignment->worker_id,
-                'shift_id' => $shift->id,
-                'hours_worked' => $hours,
-                'base_amount' => $baseAmount,
-                'transport_amount' => $transport,
-                'total_amount' => $baseAmount + $transport,
-                'work_date' => $start->toDateString(),
-            ]);
-
-            CompletionProof::updateOrCreate(['assignment_id' => $assignment->id], [
-                'proof_type' => $confirmation->file_path ? 'uploaded_document' : 'hours_only',
-                'file_path' => $confirmation->file_path,
-            ]);
-
-            $assignment->update(['status' => 'completed']);
-
-            $confirmation->update([
-                'started_at' => $start,
-                'ended_at' => $end,
-                'break_minutes' => $break,
-                'status' => 'approved',
-                'reviewed_by' => $request->user()->id,
-                'reviewed_at' => now(),
-                'admin_note' => $data['admin_note'] ?? null,
-            ]);
-        });
+        $hours = $this->finalize($confirmation, $start, $end, $break, $data['admin_note'] ?? null, $request->user()->id);
 
         return $this->success(['id' => $confirmation->id, 'hours' => $hours], 'Approved');
     }

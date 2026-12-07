@@ -149,6 +149,8 @@ function remove(index) {
         <label class="field">
           <span class="field-label">{{ dayCount > 1 ? 'End date (first day)' : 'End date' }}</span>
           <input :value="endDate(g)" type="date" class="field-input" :min="firstDay" :disabled="!firstDay" @change="setEndDate(i, $event.target.value)" />
+          <!-- A role that lasts days is almost always a mistyped date (a month, a year). -->
+          <span v-if="endDays(g) > 1" class="end-warning">⚠ Ends {{ endDays(g) }} days after it starts — is this date right?</span>
         </label>
         <label class="field">
           <span class="field-label">People</span>
@@ -343,5 +345,10 @@ function remove(index) {
   border: 1px dashed var(--color-slate);
   border-radius: 8px;
   cursor: pointer;
+}
+.end-warning {
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--color-amber-dark);
 }
 </style>

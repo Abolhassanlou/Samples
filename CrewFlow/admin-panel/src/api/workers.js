@@ -31,9 +31,11 @@ export function fetchBranches() {
 }
 
 /**
- * Every worker whose work_authorization_expiry_date is already past or
- * due within 30 days, most urgent first — powers the dashboard's
- * expiring-documents list. users.manage only.
+ * Everything of a worker that is past its last valid day or ends within 30 days, most urgent first —
+ * work authorization, certificates, qualifications and questions with a "valid until". Powers the
+ * dashboard list. users.manage only.
+ * [{ key, user_id, name, kind: 'work_authorization'|'certificate'|'qualification'|'answer', kind_label,
+ *    label, expiry_date, is_expired, work_authorization_status? }]
  */
 export function fetchExpiringDocuments() {
   return client.get('workers/expiring-documents').then((r) => r.data.data)

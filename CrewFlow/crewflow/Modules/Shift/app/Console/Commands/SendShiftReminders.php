@@ -2,6 +2,7 @@
 
 namespace Modules\Shift\Console\Commands;
 
+use Carbon\Carbon;
 use Illuminate\Console\Command;
 use Modules\Shift\Models\Assignment;
 use Modules\Shift\Models\ShiftReminder;
@@ -13,8 +14,10 @@ use Modules\Shift\Services\ShiftNotifier;
  * (see ShiftServiceProvider::registerSchedule()), so it needs the usual
  * `php artisan schedule:run` cron entry on the server.
  *
- * A reminder is due once `starts_at - offset` has passed and the shift has
- * not started yet; it goes out at most once per assignment (shift_reminders).
+ * A reminder is due once `gather time - offset` has passed and the gather time has
+ * not come yet; it goes out at most once per assignment (shift_reminders). The gather
+ * time is when the worker has to be there: the meeting time of a shift with a meeting
+ * point (meeting_at), otherwise the start of the shift.
  * It is skipped when the worker was assigned after that moment — the
  * assignment email they got then already carried the time.
  *
@@ -47,13 +50,13 @@ class SendShiftReminders extends Command
                     ->whereDoesntHave('reminders', fn ($q) => $q->where('type', $type))
                     ->whereHas('shift', fn ($q) => $q
                         ->whereNotIn('status', ['cancelled', 'completed'])
-                        ->where('starts_at', '>', $now->copy()->addMinutes($notBefore))
-                        ->where('starts_at', '<=', $now->copy()->addMinutes($minutes)))
+                        ->whereRaw('COALESCE(shifts.meeting_at, shifts.starts_at) > ?', [$now->copy()->addMinutes($notBefore)])
+                        ->whereRaw('COALESCE(shifts.meeting_at, shifts.starts_at) <= ?', [$now->copy()->addMinutes($minutes)]))
                     ->with(['shift', 'worker'])
                     ->get();
 
                 foreach ($assignments as $assignment) {
-                    $dueAt = $assignment->shift->starts_at->copy()->subMinutes($minutes);
+                    $dueAt = Carbon::parse($assignment->shift->meeting_at ?? $assignment->shift->starts_at)->subMinutes($minutes);
 
                     // Assigned inside the window already: the assignment mail
                     // was the notice. Record it so we don't re-evaluate it.

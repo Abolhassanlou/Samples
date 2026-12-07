@@ -1,6 +1,7 @@
 <script setup>
 import { computed } from 'vue'
 import { relativeDayLabel, formatTimeRange } from '@/utils/homeDashboard'
+import { formatTime } from '@/utils/eventGroups'
 
 const props = defineProps({
   item: { type: Object, required: true }, // an assignment: { change_note, shift: { title, starts_at, ends_at, location_address } }
@@ -12,6 +13,11 @@ const emit = defineEmits(['open'])
 
 const dayLabel = computed(() => relativeDayLabel(new Date(props.item.shift.starts_at), props.now))
 const timeRange = computed(() => formatTimeRange(props.item.shift))
+// When there is a meeting point, the worker has to be there earlier than the shift starts: say so.
+const meetAt = computed(() => {
+  const shift = props.item.shift
+  return shift.location_type === 'meeting_point' && shift.meeting_at ? formatTime(shift.meeting_at) : ''
+})
 </script>
 
 <template>
@@ -22,6 +28,7 @@ const timeRange = computed(() => formatTimeRange(props.item.shift))
       <span class="row-meta">
         {{ timeRange }}<template v-if="item.shift.location_address"> · {{ item.shift.location_address }}</template>
       </span>
+      <span v-if="meetAt" class="row-meet">Meet at {{ meetAt }}<template v-if="item.shift.meeting_address"> · {{ item.shift.meeting_address }}</template></span>
       <!-- Set only when an edit sent a confirmed shift back for
            re-confirmation — exactly what changed, in plain words. -->
       <span v-if="item.change_note" class="row-note">{{ item.change_note }}</span>
@@ -90,5 +97,10 @@ const timeRange = computed(() => formatTimeRange(props.item.shift))
   background: var(--color-amber);
   border-radius: 999px;
   padding: 0.3rem 0.8rem;
+}
+.row-meet {
+  font-size: 0.8rem;
+  font-weight: 700;
+  color: var(--color-green);
 }
 </style>

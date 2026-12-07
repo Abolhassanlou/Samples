@@ -42,6 +42,28 @@ const STATUS_LABELS = {
   not_required: 'Not required',
   rejected: 'Rejected',
 }
+
+// What the list holds, one chip each: the work authorization, the certificates a worker uploaded,
+// qualifications / questions with a "valid until".
+const KIND_FILTERS = [
+  { key: 'all', label: 'All' },
+  { key: 'work_authorization', label: 'Work authorization' },
+  { key: 'certificate', label: 'Certificates' },
+  { key: 'qualification', label: 'Qualifications' },
+  { key: 'answer', label: 'Other' },
+]
+const kindFilter = ref('all')
+const countOf = (key) => (key === 'all' ? expiringDocuments.value.length : expiringDocuments.value.filter((d) => d.kind === key).length)
+const visible = computed(() => (kindFilter.value === 'all' ? expiringDocuments.value : expiringDocuments.value.filter((d) => d.kind === kindFilter.value)))
+const expiredCount = computed(() => expiringDocuments.value.filter((d) => d.is_expired).length)
+
+function detail(doc) {
+  if (doc.kind === 'work_authorization') {
+    const status = STATUS_LABELS[doc.work_authorization_status] || doc.work_authorization_status
+    return `${doc.label} · ${status}`
+  }
+  return doc.label
+}
 </script>
 
 <template>
@@ -56,38 +78,55 @@ const STATUS_LABELS = {
     <RouterLink to="/events" class="event-list-button">Event list</RouterLink>
 
     <section v-if="hasAccess" class="panel">
-      <h2 class="panel-title">Work authorization needs attention</h2>
+      <h2 class="panel-title">Documents that need attention</h2>
       <p class="panel-sublead">
-        Every worker whose passport/ID/visa expiry is already past, or due within the next 30
-        days. A daily background check also flips a worker's status to "expired" automatically
-        once the date passes — see the
-        <RouterLink to="/workers">Workers</RouterLink> page's work-authorization filter to browse
-        by status directly.
+        Everything of a worker that is already past its last valid day or ends within the next 30 days:
+        work authorization (passport / ID / visa), certificates, and qualifications or questions with a
+        "valid until". A daily background check also flips a worker's work-authorization status to
+        "expired" once the date passes — see the
+        <RouterLink to="/workers">Workers</RouterLink> page to browse by status.
       </p>
 
       <p v-if="loading" class="loading-note">Loading…</p>
       <p v-else-if="loadError" class="error-banner" role="alert">{{ loadError }}</p>
 
-      <div v-else-if="expiringDocuments.length > 0" class="document-list">
-        <RouterLink
-          v-for="doc in expiringDocuments"
-          :key="doc.user_id"
-          :to="`/workers/${doc.user_id}`"
-          class="document-row"
-          :class="{ 'document-row--expired': doc.is_expired }"
-        >
-          <div>
-            <span class="worker-name">{{ doc.name }}</span>
-            <span class="worker-meta">
-              {{ doc.work_authorization_type || 'No type on file' }} ·
-              {{ STATUS_LABELS[doc.work_authorization_status] || doc.work_authorization_status }}
+      <template v-else-if="expiringDocuments.length > 0">
+        <p class="summary">
+          {{ expiringDocuments.length }} in total<template v-if="expiredCount"> · <strong class="summary-expired">{{ expiredCount }} already expired</strong></template>
+        </p>
+        <div class="filters">
+          <button
+            v-for="f in KIND_FILTERS"
+            v-show="f.key === 'all' || countOf(f.key) > 0"
+            :key="f.key"
+            type="button"
+            class="chip"
+            :class="{ 'chip--on': kindFilter === f.key }"
+            @click="kindFilter = f.key"
+          >
+            {{ f.label }} <span class="chip-count">{{ countOf(f.key) }}</span>
+          </button>
+        </div>
+
+        <div class="document-list">
+          <RouterLink
+            v-for="doc in visible"
+            :key="doc.key"
+            :to="`/workers/${doc.user_id}`"
+            class="document-row"
+            :class="{ 'document-row--expired': doc.is_expired }"
+          >
+            <div>
+              <span class="worker-name">{{ doc.name }}</span>
+              <span class="worker-meta">{{ detail(doc) }}</span>
+              <span class="kind-tag">{{ doc.kind_label }}</span>
+            </div>
+            <span class="expiry-badge" :class="{ 'expiry-badge--expired': doc.is_expired }">
+              {{ doc.is_expired ? 'Expired' : 'Expires' }} {{ formatDate(doc.expiry_date) }}
             </span>
-          </div>
-          <span class="expiry-badge" :class="{ 'expiry-badge--expired': doc.is_expired }">
-            {{ doc.is_expired ? 'Expired' : 'Expires' }} {{ formatDate(doc.work_authorization_expiry_date) }}
-          </span>
-        </RouterLink>
-      </div>
+          </RouterLink>
+        </div>
+      </template>
       <p v-else class="empty-note">Nothing expiring in the next 30 days.</p>
     </section>
   </AppShell>
@@ -220,5 +259,54 @@ const STATUS_LABELS = {
   color: var(--color-slate);
   font-style: italic;
   font-size: 0.85rem;
+}
+.summary {
+  margin: 0 0 0.6rem;
+  font-size: 0.88rem;
+  color: var(--color-slate);
+}
+
+.summary-expired {
+  color: var(--color-danger);
+}
+
+.filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  margin-bottom: 0.8rem;
+}
+
+.chip {
+  padding: 0.3rem 0.8rem;
+  background: #fff;
+  border: 1px solid var(--color-line);
+  border-radius: 999px;
+  font: inherit;
+  font-size: 0.82rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.chip--on {
+  background: var(--color-ink);
+  border-color: var(--color-ink);
+  color: #fff;
+}
+
+.chip-count {
+  margin-left: 0.2rem;
+  opacity: 0.7;
+}
+
+.kind-tag {
+  display: inline-block;
+  margin-top: 0.2rem;
+  padding: 0.05rem 0.5rem;
+  border-radius: 999px;
+  background: rgba(74, 90, 106, 0.12);
+  font-size: 0.7rem;
+  font-weight: 600;
+  color: var(--color-slate);
 }
 </style>
