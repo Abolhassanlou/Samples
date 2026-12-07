@@ -133,6 +133,19 @@ Was eine Person sehen und tun darf, bestimmen ihre Rollen.
 
 ![User settings: Rollen und Berechtigungen](images/user-settings.png)
 
+### Einstellungen im Admin-Panel
+
+Die Einstellungen sind **nach Bereichen getrennt**. Jeder Menüpunkt mit „settings“ im Namen regelt genau einen Bereich:
+
+| Menüpunkt | Was dort eingestellt wird |
+|---|---|
+| `Event settings` | Skills (mit Unterbereichen), Rollen, Arten des Einsatzorts, Team-Chats – siehe [Kapitel 5](#event-settings) |
+| `Worker settings` | Zusätzliche Fragen und Dokumenttypen für Mitarbeitende – siehe [Kapitel 4](#worker-settings-eigene-felder-und-dokumenttypen) |
+| `Accounting settings` | Einstellungen zur Abrechnung – derzeit noch ohne Inhalt |
+| `User settings` | Rollen und Berechtigungen der Büro-Benutzer (siehe oben) |
+
+Allgemeine Einstellungen zum Aussehen (Farbe, Hintergrund, Schriftart) gibt es derzeit weder im Admin-Panel noch in der App.
+
 ---
 
 ## 4. Admin-Panel: Mitarbeitende verwalten
@@ -434,7 +447,8 @@ Oben steht Ihr Ausweis mit Name und Firmencode; rechts daneben `Sign out` (abmel
   - *Verträge*: Ihre Vertragshistorie; Verträge im Status „zur Unterschrift“ können Sie dort unterschreiben
 - **`Skills`** – Fragen zu Ihren Qualifikationen (z. B. Auto, Führerschein, Erfahrung, Sprachen und alles, was Ihre Firma zusätzlich abfragt)
 - **`Work documents`** – Arbeitsbestätigungen (unterschriebene Stunden) und Einsatzvereinbarungen
-- **`Accounting`** (Stunden dieses Monats je Schicht bzw. Event), **`Payroll`** (Lohnberechnung zu den Stunden), **`Share app`** (Ihr Empfehlungscode) und **`Settings`** – diese Bereiche sind noch im Aufbau.
+- **`Accounting`** (Stunden dieses Monats je Schicht bzw. Event), **`Payroll`** (Lohnberechnung zu den Stunden) und **`Share app`** (Ihr Empfehlungscode) – diese Bereiche sind noch im Aufbau.
+- **`Settings`** – persönliche App-Einstellungen; derzeit noch ohne Inhalt. Allgemeine Einstellungen zum Aussehen (Farbe, Hintergrund, Schriftart) gibt es bisher nicht.
 
 ![Profile: Ausweis und Bereiche](images/app-profile.png)
 
