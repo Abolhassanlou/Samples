@@ -4,6 +4,7 @@ import { useAuthStore } from '@/stores/auth'
 import AppShell from '@/components/layout/AppShell.vue'
 import MyShiftDetailSheet from '@/components/MyShiftDetailSheet.vue'
 import HomeShiftRow from '@/components/HomeShiftRow.vue'
+import ContactCard from '@/components/ContactCard.vue'
 import { fetchMyAssignments, fetchMyInterests } from '@/api/shifts'
 import { fetchWorker } from '@/api/worker'
 import { fetchAvailabilityRange, fetchWeeklyTemplate } from '@/api/availability'
@@ -209,6 +210,8 @@ const dayOf = (shift) => relativeDayLabel(new Date(shift.starts_at), now.value)
             Set availability
           </RouterLink>
         </section>
+
+        <ContactCard />
       </template>
     </div>
 

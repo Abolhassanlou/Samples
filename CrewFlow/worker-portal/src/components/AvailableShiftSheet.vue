@@ -40,6 +40,14 @@ const emit = defineEmits(['close', 'interest'])
           <span v-if="shift.internal_contact_phone"> · {{ shift.internal_contact_phone }}</span>
         </dd>
       </div>
+      <div v-if="shift?.branch && (shift.branch.phone || shift.branch.address)" class="detail-row">
+        <dt>Branch</dt>
+        <dd>
+          {{ shift.branch.name }}
+          <a v-if="shift.branch.phone" :href="`tel:${shift.branch.phone.replace(/[^\d+]/g, '')}`" class="branch-call"> · {{ shift.branch.phone }}</a>
+          <span v-if="shift.branch.address" class="branch-address">{{ shift.branch.address }}</span>
+        </dd>
+      </div>
       <div v-if="shift.description" class="detail-row detail-row--wide">
         <dt>Description</dt>
         <dd class="detail-description">{{ shift.description }}</dd>
@@ -198,5 +206,16 @@ const emit = defineEmits(['close', 'interest'])
 
 .error-banner--in-sheet {
   margin: 0 0 1rem;
+}
+
+.branch-call {
+  font-weight: 600;
+  color: var(--color-amber-dark);
+  text-decoration: none;
+}
+
+.branch-address {
+  display: block;
+  color: var(--color-slate);
 }
 </style>
