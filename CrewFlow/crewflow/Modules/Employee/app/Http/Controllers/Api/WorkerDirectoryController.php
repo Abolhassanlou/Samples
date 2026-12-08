@@ -4,6 +4,7 @@ namespace Modules\Employee\Http\Controllers\Api;
 
 use Carbon\Carbon;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Modules\Core\Http\Controllers\Controller;
 use Modules\Core\Traits\ApiResponse;
 use Modules\Employee\Http\Resources\WorkerDirectoryResource;
@@ -11,6 +12,7 @@ use Modules\Employee\Models\CustomFieldAnswer;
 use Modules\Employee\Models\Worker;
 use Modules\Employee\Models\WorkerDocument;
 use Modules\Employee\Models\WorkerQualification;
+use Modules\Organization\Services\BranchAccessService;
 
 /**
  * A dispatcher-facing search/filter directory — deliberately distinct
@@ -43,6 +45,12 @@ class WorkerDirectoryController extends Controller
                         ->orWhereBetween('date', [now()->toDateString(), now()->addDays(13)->toDateString()]))
                     ->orderBy('date')->orderBy('day_of_week')->orderBy('start_time'),
             ]);
+
+        // Someone restricted to some branches only sees the workers whose home branch is one of them.
+        $allowedBranches = BranchAccessService::make()->allowedFor($request->user());
+        if ($allowedBranches !== null) {
+            $query->whereHas('companyWorker', fn ($q) => $q->whereIn('home_branch_id', $allowedBranches));
+        }
 
         if ($request->filled('branch_id')) {
             $query->whereHas('companyWorker', function ($q) use ($request) {
@@ -160,16 +168,36 @@ class WorkerDirectoryController extends Controller
             // __toString() automatically, so this never hits the same
             // binding issue.
             $search = $request->string('search');
-            $query->whereHas('user', function ($q) use ($search) {
-                $q->where('name', 'like', "%{$search}%")
-                    ->orWhere('email', 'like', "%{$search}%")
-                    ->orWhere('personnel_number', 'like', "%{$search}%");
-            })->orWhereHas('companyWorker', function ($q) use ($search) {
-                $q->where('employee_number', 'like', "%{$search}%");
+            // One group, so the search can never loosen the filters above (branch, status, …).
+            $query->where(function ($group) use ($search) {
+                $group->whereHas('user', function ($q) use ($search) {
+                    $q->where('name', 'like', "%{$search}%")
+                        ->orWhere('email', 'like', "%{$search}%")
+                        ->orWhere('personnel_number', 'like', "%{$search}%");
+                })->orWhereHas('companyWorker', function ($q) use ($search) {
+                    $q->where('employee_number', 'like', "%{$search}%");
+                });
             });
         }
 
-        return $this->success(WorkerDirectoryResource::collection($query->get()));
+        $workers = $query->get();
+
+        // The other branches of each worker (besides the home branch), for the Branch column.
+        $extras = DB::table('user_branch')
+            ->join('branches', 'branches.id', '=', 'user_branch.branch_id')
+            ->whereIn('user_branch.user_id', $workers->pluck('user_id'))
+            ->orderBy('branches.name')
+            ->get(['user_branch.user_id', 'branches.id as branch_id', 'branches.name'])
+            ->groupBy('user_id');
+
+        $workers->each(function ($worker) use ($extras) {
+            $home = $worker->companyWorker?->home_branch_id;
+            $worker->setAttribute('extra_branch_names', ($extras[$worker->user_id] ?? collect())
+                ->filter(fn ($branch) => $branch->branch_id != $home)
+                ->pluck('name')->values()->all());
+        });
+
+        return $this->success(WorkerDirectoryResource::collection($workers));
     }
 
     /**
@@ -235,6 +263,13 @@ class WorkerDirectoryController extends Controller
             ->get()
             ->filter(fn ($a) => $a->worker && ! in_array(trim((string) $a->value), ['', '[]', 'false', '0', 'null'], true))
             ->each(fn ($a) => $rows->push($this->expiryRow($a->worker, 'answer', 'Question', $a->fieldDefinition->label, $a->valid_until)));
+
+        // Restricted to some branches: only the workers of those branches.
+        $allowedBranches = BranchAccessService::make()->allowedFor($request->user());
+        if ($allowedBranches !== null) {
+            $userIds = Worker::whereHas('companyWorker', fn ($q) => $q->whereIn('home_branch_id', $allowedBranches))->pluck('user_id')->all();
+            $rows = $rows->filter(fn ($row) => in_array($row['user_id'], $userIds, true));
+        }
 
         return $this->success($rows->sortBy('expiry_date')->values()->take(300));
     }

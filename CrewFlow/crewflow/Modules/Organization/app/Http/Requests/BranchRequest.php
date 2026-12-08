@@ -16,6 +16,8 @@ class BranchRequest extends FormRequest
         return [
             'name' => ['required', 'string', 'max:255'],
             'city' => ['nullable', 'string', 'max:255'],
+            'phone' => ['nullable', 'string', 'max:30'],
+            'address' => ['nullable', 'string', 'max:255'],
             'is_main' => ['sometimes', 'boolean'],
         ];
     }

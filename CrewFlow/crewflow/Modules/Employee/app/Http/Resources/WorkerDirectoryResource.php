@@ -28,6 +28,8 @@ class WorkerDirectoryResource extends JsonResource
             'work_authorization_change' => $this->work_authorization_change,
             'home_branch_id' => $companyWorker?->home_branch_id,
             'home_branch_name' => $companyWorker?->homeBranch?->name,
+            // The other branches this worker also sees (set on the Users page or the Employment tab).
+            'extra_branch_names' => $this->extra_branch_names ?? [],
             'works_night_shifts' => (bool) $companyWorker?->works_night_shifts,
             'active_contract' => $activeContract ? [
                 'contract_type' => $activeContract->contract_type,

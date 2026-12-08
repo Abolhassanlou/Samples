@@ -25,6 +25,24 @@ class ShiftResource extends JsonResource
                 ->exists();
     }
 
+    private function branchContact(Request $request): ?array
+    {
+        if (! $this->branch_id) {
+            return null;
+        }
+
+        // One query per request, however many shifts the list has.
+        $branches = $request->attributes->get('branch_contacts');
+        if ($branches === null) {
+            $branches = \Modules\Organization\Models\Branch::get(['id', 'name', 'phone', 'address'])->keyBy('id');
+            $request->attributes->set('branch_contacts', $branches);
+        }
+
+        $branch = $branches->get($this->branch_id);
+
+        return $branch ? ['id' => $branch->id, 'name' => $branch->name, 'phone' => $branch->phone, 'address' => $branch->address] : null;
+    }
+
     public function toArray(Request $request): array
     {
         return [
@@ -40,6 +58,8 @@ class ShiftResource extends JsonResource
                 'visibility' => $this->event->visibility,
             ] : null),
             'branch_id' => $this->branch_id,
+            // The branch's own phone and address: a worker sees whom to call (also for another branch's shift).
+            'branch' => $this->branchContact($request),
             'client_id' => $this->client_id,
             'title' => $this->title,
             'description' => $this->description,

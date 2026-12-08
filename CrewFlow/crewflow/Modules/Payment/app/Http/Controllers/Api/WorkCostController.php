@@ -7,6 +7,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Http\Request;
 use Illuminate\Routing\Controller;
 use Modules\Core\Traits\ApiResponse;
+use Modules\Payment\Models\AccountingSettings;
 use Modules\Payment\Models\WorkLog;
 use Modules\Payment\Models\WorkLogCost;
 use Modules\Payment\Support\SimpleXlsx;
@@ -29,7 +30,8 @@ class WorkCostController extends Controller
 
     /**
      * An Excel file of one month: ?month=YYYY-MM&group=worker|event. Sorted by worker (or event), with a subtotal
-     * after every group and the month's total at the end.
+     * after every group and the month's total at the end. The columns and the currency come from the company's
+     * accounting settings.
      */
     public function export(Request $request)
     {
@@ -41,12 +43,40 @@ class WorkCostController extends Controller
         $byEvent = $request->query('group') === 'event';
         $data = $this->monthData($request->query('month'));
         $rows = collect($data['rows']);
+        $settings = AccountingSettings::current();
+        $currency = $settings->currency;
 
-        $sheet = (new SimpleXlsx('Costs '.$data['month']))->widths([12, 24, 28, 28, 18, 9, 11, 13, 13, 12, 13, 36, 13]);
-        $sheet->add(['Date', 'Worker', 'Event', 'Shift', 'Role', 'Hours', 'Rate', 'Hourly cost', 'Fixed cost', 'Transport', 'Other costs', 'Other costs (detail)', 'Total'], true);
+        // key => [header, width, numeric, value of a row]
+        $money = " ($currency)";
+        $definitions = [
+            'date' => ['Date', 12, false, fn ($r) => $r['work_date']],
+            'worker' => ['Worker', 24, false, fn ($r) => $r['worker_name']],
+            'event' => ['Event', 28, false, fn ($r) => $r['event_title']],
+            'shift' => ['Shift', 28, false, fn ($r) => $r['shift_title']],
+            'role' => ['Role', 18, false, fn ($r) => $r['role']],
+            'hours' => ['Hours', 9, true, fn ($r) => $r['hours']],
+            'rate' => ['Rate'.$money.'/h', 14, false, fn ($r) => $r['rate']],
+            'hourly_cost' => ['Hourly cost'.$money, 17, true, fn ($r) => $r['hourly_cost']],
+            'fixed_cost' => ['Fixed cost'.$money, 16, true, fn ($r) => $r['fixed_cost']],
+            'transport' => ['Transport'.$money, 16, true, fn ($r) => $r['transport']],
+            'extra_total' => ['Other costs'.$money, 17, true, fn ($r) => $r['extra_total']],
+            'extra_detail' => ['Other costs (detail)', 36, false, fn ($r) => collect($r['extras'])->map(fn ($e) => $e['label'].': '.number_format($e['amount'], 2, '.', ''))->implode('; ')],
+            'total' => ['Total'.$money, 15, true, fn ($r) => $r['total']],
+        ];
 
-        $sum = fn ($items, $key) => round((float) collect($items)->sum($key), 2);
-        $totalRow = fn (string $label, $items) => [$label, null, null, null, null, $sum($items, 'hours'), null, $sum($items, 'hourly_cost'), $sum($items, 'fixed_cost'), $sum($items, 'transport'), $sum($items, 'extra_total'), null, $sum($items, 'total')];
+        $keys = $settings->columns($byEvent ? 'event' : 'worker');
+        $sheet = (new SimpleXlsx('Costs '.$data['month']))->widths(array_map(fn ($k) => $definitions[$k][1], $keys));
+        $sheet->add(array_map(fn ($k) => $definitions[$k][0], $keys), true);
+
+        $totalRow = function (string $label, $items) use ($keys, $definitions) {
+            return array_map(function ($k) use ($label, $items, $definitions) {
+                if ($k === 'date') {
+                    return $label;
+                }
+
+                return $definitions[$k][2] ? round((float) collect($items)->sum($this->sumKey($k)), 2) : null;
+            }, $keys);
+        };
 
         $groups = $rows
             ->groupBy(fn ($r) => ($byEvent ? $r['event_title'] : $r['worker_name']) ?: ($byEvent ? 'No event' : 'Unknown worker'))
@@ -54,12 +84,7 @@ class WorkCostController extends Controller
 
         foreach ($groups as $label => $items) {
             foreach ($items as $r) {
-                $sheet->add([
-                    $r['work_date'], $r['worker_name'], $r['event_title'], $r['shift_title'], $r['role'],
-                    $r['hours'], $r['rate'], $r['hourly_cost'], $r['fixed_cost'], $r['transport'], $r['extra_total'],
-                    collect($r['extras'])->map(fn ($e) => $e['label'].': '.number_format($e['amount'], 2, '.', ''))->implode('; '),
-                    $r['total'],
-                ]);
+                $sheet->add(array_map(fn ($k) => $definitions[$k][3]($r), $keys));
             }
             $sheet->add($totalRow('Subtotal '.$label, $items), true);
             $sheet->add([]);
@@ -75,9 +100,20 @@ class WorkCostController extends Controller
             ->deleteFileAfterSend(true);
     }
 
+    /** The field of a month row that a numeric export column adds up. */
+    private function sumKey(string $column): string
+    {
+        return $column;
+    }
+
     private function monthData(?string $requested): array
     {
-        $months = WorkLog::select('id', 'work_date', 'hours_worked', 'total_amount')->get()
+        $allowed = \Modules\Organization\Services\BranchAccessService::make()->allowedFor(request()->user());
+        $inBranches = fn ($q) => $q->whereHas('shift', fn ($s) => $s->whereIn('branch_id', $allowed));
+
+        $months = WorkLog::select('id', 'work_date', 'hours_worked', 'total_amount')
+            ->when($allowed !== null, $inBranches)
+            ->get()
             ->groupBy(fn ($l) => $l->work_date->format('Y-m'))
             ->map(fn ($g, $m) => [
                 'month' => $m,
@@ -94,6 +130,7 @@ class WorkCostController extends Controller
         $from = Carbon::createFromFormat('Y-m-d', $month.'-01')->startOfMonth();
 
         $logs = WorkLog::whereBetween('work_date', [$from->toDateString(), $from->copy()->endOfMonth()->toDateString()])
+            ->when($allowed !== null, $inBranches)
             ->with(['worker', 'shift.event', 'shift.role', 'assignment.position.role'])
             ->orderBy('work_date')
             ->orderBy('id')
@@ -144,8 +181,16 @@ class WorkCostController extends Controller
         ];
     }
 
+    /** Pay and costs of a branch that is not one of the user's: not there for them. */
+    private function guardBranch(WorkLog $workLog): void
+    {
+        abort_unless(\Modules\Organization\Services\BranchAccessService::make()->canAccess(request()->user(), $workLog->shift?->branch_id), 404);
+    }
+
     public function store(Request $request, WorkLog $workLog)
     {
+        $this->guardBranch($workLog);
+
         $data = $request->validate([
             'label' => ['required', 'string', 'max:80'],
             'amount' => ['required', 'numeric', 'min:0.01', 'max:100000'],
@@ -164,6 +209,7 @@ class WorkCostController extends Controller
      */
     public function setPay(Request $request, WorkLog $workLog)
     {
+        $this->guardBranch($workLog);
         $data = $request->validate([
             'rate' => ['nullable', 'numeric', 'min:0', 'max:100000'],
             'fixed_amount' => ['nullable', 'numeric', 'min:0', 'max:100000'],
@@ -200,6 +246,10 @@ class WorkCostController extends Controller
 
         DB::transaction(function () use ($data, &$updated, &$skipped) {
             foreach (WorkLog::with('shift')->whereIn('id', $data['work_log_ids'])->get() as $log) {
+                if (! \Modules\Organization\Services\BranchAccessService::make()->canAccess($request->user(), $log->shift?->branch_id)) {
+                    continue;
+                }
+
                 if (! empty($data['only_missing']) && (float) $log->base_amount > 0) {
                     $skipped++;
 
@@ -250,6 +300,7 @@ class WorkCostController extends Controller
     public function destroy(WorkLogCost $cost)
     {
         $log = $cost->workLog;
+        $this->guardBranch($log);
         $cost->delete();
         $this->recalculate($log);
 

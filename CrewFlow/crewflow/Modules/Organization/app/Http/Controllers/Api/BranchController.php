@@ -2,11 +2,14 @@
 
 namespace Modules\Organization\Http\Controllers\Api;
 
+use Illuminate\Http\Request;
 use Illuminate\Routing\Controller;
+use Illuminate\Support\Facades\DB;
 use Modules\Core\Traits\ApiResponse;
 use Modules\Organization\Http\Requests\BranchRequest;
 use Modules\Organization\Http\Resources\BranchResource;
 use Modules\Organization\Models\Branch;
+use Modules\Organization\Services\BranchAccessService;
 
 /**
  * Authorization for every mutating action here is handled entirely at
@@ -16,9 +19,17 @@ class BranchController extends Controller
 {
     use ApiResponse;
 
-    public function index()
+    public function index(Request $request)
     {
-        return $this->success(BranchResource::collection(Branch::orderByDesc('is_main')->get()));
+        $query = Branch::orderByDesc('is_main');
+
+        // Someone who is restricted to some branches only sees those (also in every dropdown of the app).
+        $allowed = BranchAccessService::make()->allowedFor($request->user());
+        if ($allowed !== null) {
+            $query->whereIn('id', $allowed);
+        }
+
+        return $this->success(BranchResource::collection($query->get()));
     }
 
     public function store(BranchRequest $request)
@@ -29,11 +40,24 @@ class BranchController extends Controller
             $this->makeOnlyMain($branch);
         }
 
+        // Someone restricted to some branches who creates a new one must be able to see it.
+        $access = BranchAccessService::make();
+        if ($access->allowedFor($request->user()) !== null) {
+            DB::table('user_branch')->insertOrIgnore([
+                'user_id' => $request->user()->id,
+                'branch_id' => $branch->id,
+                'created_at' => now(),
+                'updated_at' => now(),
+            ]);
+        }
+
         return $this->success(new BranchResource($branch), 'Branch created', 201);
     }
 
     public function update(BranchRequest $request, Branch $branch)
     {
+        abort_unless(BranchAccessService::make()->canAccess($request->user(), $branch->id), 404);
+
         $branch->update($request->validated());
 
         if ($branch->is_main) {
@@ -52,6 +76,8 @@ class BranchController extends Controller
      */
     public function destroy(Branch $branch)
     {
+        abort_unless(BranchAccessService::make()->canAccess(request()->user(), $branch->id), 404);
+
         $activeCount = Branch::where('is_active', true)->count();
 
         if ($activeCount <= 1) {

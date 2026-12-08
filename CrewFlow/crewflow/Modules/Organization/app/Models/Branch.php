@@ -13,6 +13,8 @@ class Branch extends Model
     protected $fillable = [
         'name',
         'city',
+        'phone',
+        'address',
         'is_main',
         'is_active',
     ];

@@ -1,6 +1,7 @@
 <?php
 
 use Illuminate\Support\Facades\Route;
+use Modules\Payment\Http\Controllers\Api\AccountingSettingsController;
 use Modules\Payment\Http\Controllers\Api\AssignmentCompletionController;
 use Modules\Payment\Http\Controllers\Api\WorkConfirmationController;
 use Modules\Payment\Http\Controllers\Api\WorkCostController;
@@ -21,6 +22,10 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::get('work-hours', [WorkConfirmationController::class, 'hours']);
     // The file: the worker themselves, or someone with shifts.dispatch (checked inside).
     Route::get('work-confirmations/{confirmation}/file', [WorkConfirmationController::class, 'download']);
+
+    // The company's accounting settings: everyone logged in may read them (currency), settings.manage changes them.
+    Route::get('accounting-settings', [AccountingSettingsController::class, 'show']);
+    Route::put('accounting-settings', [AccountingSettingsController::class, 'update'])->middleware('permission:settings.manage');
 
     // The company: review the handed-in hours, correct and approve them.
     Route::middleware('permission:shifts.dispatch')->group(function () {

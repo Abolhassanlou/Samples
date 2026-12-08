@@ -7,6 +7,7 @@ use Illuminate\Http\Request;
 use Illuminate\Routing\Controller;
 use Illuminate\Support\Facades\DB;
 use Modules\Core\Traits\ApiResponse;
+use Modules\Organization\Services\BranchAccessService;
 use Modules\Shift\Http\Requests\EventRequest;
 use Modules\Shift\Http\Requests\EventShiftsRequest;
 use Modules\Shift\Http\Resources\EventResource;
@@ -43,6 +44,12 @@ class EventController extends Controller
 
         if (! $request->user()->can('shifts.dispatch')) {
             $query->whereHas('shifts', fn ($q) => ShiftVisibility::scopeFor($q, $request->user()));
+        }
+
+        // Restricted to some branches: only the events of those branches.
+        $allowedBranches = BranchAccessService::make()->allowedFor($request->user());
+        if ($allowedBranches !== null) {
+            $query->whereIn('branch_id', $allowedBranches);
         }
 
         $events = $query->get();
@@ -93,6 +100,7 @@ class EventController extends Controller
     public function store(EventRequest $request)
     {
         $data = $request->validated();
+        abort_unless(BranchAccessService::make()->canAccess($request->user(), $data['branch_id'] ?? null), 403, 'This branch is not one of yours.');
         $days = collect($data['shifts']);
 
         $event = DB::transaction(function () use ($request, $data, $days) {
@@ -133,6 +141,8 @@ class EventController extends Controller
     public function update(EventRequest $request, Event $event)
     {
         $data = $request->validated();
+        $this->guardBranch($event);
+        abort_unless(BranchAccessService::make()->canAccess($request->user(), $data['branch_id'] ?? $event->branch_id), 403, 'This branch is not one of yours.');
 
         if (($data['visibility'] ?? $event->visibility) === Event::DRAFT && $event->visibility !== Event::DRAFT) {
             if ($this->hasLiveAssignments($event)) {
@@ -204,6 +214,8 @@ class EventController extends Controller
     /** More days for an event that exists already. */
     public function addShifts(EventShiftsRequest $request, Event $event)
     {
+        $this->guardBranch($event);
+
         $data = $request->validated();
 
         DB::transaction(function () use ($event, $data, $request) {
@@ -229,6 +241,8 @@ class EventController extends Controller
      */
     public function cancel(Event $event)
     {
+        $this->guardBranch($event);
+
         $controller = app(ShiftController::class);
 
         $event->shifts()
@@ -246,6 +260,8 @@ class EventController extends Controller
      */
     public function destroy(Event $event)
     {
+        $this->guardBranch($event);
+
         $notifier = app(ShiftNotifier::class);
 
         // Who to tell has to be read before the cascade removes the rows. A shift that
@@ -289,9 +305,18 @@ class EventController extends Controller
         return $this->success(ShiftResource::collection($query->get()));
     }
 
+    /** Writing to an event of a branch that is not one of the user's: not there for them. */
+    private function guardBranch(Event $event): void
+    {
+        abort_unless(BranchAccessService::make()->canAccess(request()->user(), $event->branch_id), 404);
+    }
+
     private function authorizeView(Request $request, Event $event): void
     {
         if ($request->user()->can('shifts.dispatch')) {
+            // Restricted to some branches: another branch's event is simply not there.
+            abort_unless(BranchAccessService::make()->canAccess($request->user(), $event->branch_id), 404);
+
             return;
         }
 

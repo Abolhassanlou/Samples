@@ -6,6 +6,7 @@ use Carbon\Carbon;
 use Illuminate\Http\Request;
 use Illuminate\Routing\Controller;
 use Modules\Core\Traits\ApiResponse;
+use Modules\Organization\Services\BranchAccessService;
 use Modules\Shift\Http\Requests\ShiftRequest;
 use Modules\Shift\Http\Resources\ShiftResource;
 use Modules\Shift\Models\Shift;
@@ -49,11 +50,19 @@ class ShiftController extends Controller
             $query->whereIn('status', ['open', 'awaiting_confirmation', 'partially_filled']);
         }
 
+        // Restricted to some branches: only the shifts of those branches.
+        $allowedBranches = BranchAccessService::make()->allowedFor($request->user());
+        if ($allowedBranches !== null) {
+            $query->whereIn('branch_id', $allowedBranches);
+        }
+
         return $this->success(ShiftResource::collection($query->get()));
     }
 
     public function store(ShiftRequest $request)
     {
+        abort_unless(BranchAccessService::make()->canAccess($request->user(), $request->validated('branch_id')), 403, 'This branch is not one of yours.');
+
         $shift = Shift::create([
             ...$request->validated(),
             'created_by' => $request->user()->id,
@@ -77,6 +86,8 @@ class ShiftController extends Controller
         if (! $request->user()->can('shifts.dispatch')) {
             $visible = ShiftVisibility::scopeFor(Shift::where('id', $shift->id), $request->user())->exists();
             abort_unless($visible, 404);
+        } else {
+            abort_unless(BranchAccessService::make()->canAccess($request->user(), $shift->branch_id), 404);
         }
 
         return $this->success(new ShiftResource($shift->load(['event', 'positions.role', 'positions.requiredQualifications.qualification', 'confirmedAssignments.worker'])));
@@ -84,6 +95,10 @@ class ShiftController extends Controller
 
     public function update(ShiftRequest $request, Shift $shift)
     {
+        $branches = BranchAccessService::make();
+        abort_unless($branches->canAccess($request->user(), $shift->branch_id), 404);
+        abort_unless($branches->canAccess($request->user(), $request->validated('branch_id', $shift->branch_id)), 403, 'This branch is not one of yours.');
+
         $this->applyChanges($shift, $request->validated());
 
         return $this->success(new ShiftResource($shift), 'Shift updated');
@@ -260,6 +275,8 @@ class ShiftController extends Controller
      */
     public function destroy(Shift $shift)
     {
+        abort_unless(BranchAccessService::make()->canAccess(request()->user(), $shift->branch_id), 404);
+
         // Who to tell has to be read before the cascade removes the rows. A
         // shift that was already cancelled or is over needs no more mail.
         $notifier = app(ShiftNotifier::class);

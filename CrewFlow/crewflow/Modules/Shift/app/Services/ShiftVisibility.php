@@ -3,6 +3,7 @@
 namespace Modules\Shift\Services;
 
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Support\Facades\DB;
 use Modules\Authentication\Models\User;
 use Modules\Employee\Models\CompanyWorker;
 use Modules\Employee\Models\Worker;
@@ -68,6 +69,13 @@ class ShiftVisibility
             ? CompanyWorker::where('worker_id', $workerRecord->id)->value('home_branch_id')
             : null;
 
+        // The home branch plus the other branches the worker was given (user_branch).
+        $branchIds = collect([$homeBranchId])
+            ->merge(DB::table('user_branch')->where('user_id', $worker->id)->pluck('branch_id'))
+            ->filter()
+            ->unique()
+            ->values();
+
         $accessibleEventIds = EventWorkerAccess::where('worker_id', $worker->id)->pluck('event_id');
 
         // Only qualifications still valid today count.
@@ -80,12 +88,12 @@ class ShiftVisibility
         //             one of its shifts (waiting to confirm, or confirmed). The
         //             branch / qualification / staffing rules don't apply — the
         //             admin chose this person.
-        return $query->where(function (Builder $outer) use ($worker, $homeBranchId, $accessibleEventIds, $heldQualificationIds) {
-            $outer->where(function (Builder $open) use ($worker, $homeBranchId, $accessibleEventIds, $heldQualificationIds) {
+        return $query->where(function (Builder $outer) use ($worker, $branchIds, $accessibleEventIds, $heldQualificationIds) {
+            $outer->where(function (Builder $open) use ($worker, $branchIds, $accessibleEventIds, $heldQualificationIds) {
                 $open->where(fn (Builder $e) => $e->whereNull('event_id')
                     ->orWhereHas('event', fn (Builder $ev) => $ev->where('visibility', 'public')));
 
-                self::applyRules($open, $worker, $homeBranchId, $accessibleEventIds, $heldQualificationIds);
+                self::applyRules($open, $worker, $branchIds, $accessibleEventIds, $heldQualificationIds);
             })->orWhereHas('event', fn (Builder $ev) => $ev
                 ->where('visibility', 'private')
                 ->whereHas('shifts', fn (Builder $s) => $s->whereHas('assignments', fn (Builder $a) => $a
@@ -95,7 +103,7 @@ class ShiftVisibility
     }
 
     /** The branch / qualification / staffing rules described above, for a shift a worker may see at all. */
-    private static function applyRules(Builder $query, User $worker, $homeBranchId, $accessibleEventIds, $heldQualificationIds): Builder
+    private static function applyRules(Builder $query, User $worker, $branchIds, $accessibleEventIds, $heldQualificationIds): Builder
     {
         return $query
             // A shift the dispatcher fills by hand (`staffing_mode = assign`) is
@@ -107,8 +115,8 @@ class ShiftVisibility
                         ->where('worker_id', $worker->id)
                         ->whereIn('status', ['pending_worker_confirmation', 'confirmed']));
             })
-            ->where(function (Builder $q) use ($homeBranchId, $accessibleEventIds) {
-                $q->where('branch_id', $homeBranchId);
+            ->where(function (Builder $q) use ($branchIds, $accessibleEventIds) {
+                $q->whereIn('branch_id', $branchIds);
 
                 if ($accessibleEventIds->isNotEmpty()) {
                     $q->orWhereIn('event_id', $accessibleEventIds);

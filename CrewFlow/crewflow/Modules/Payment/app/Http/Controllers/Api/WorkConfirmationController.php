@@ -217,12 +217,25 @@ class WorkConfirmationController extends Controller
 
     // ---- company (shifts.dispatch) ---------------------------------------------------------
 
+    /** The branches the logged-in user is restricted to (null = every branch). */
+    private function allowedBranches(): ?array
+    {
+        return \Modules\Organization\Services\BranchAccessService::make()->allowedFor(request()->user());
+    }
+
+    /** Hours of a branch that is not one of theirs: not there for them. */
+    private function guardBranch($branchId): void
+    {
+        abort_unless(\Modules\Organization\Services\BranchAccessService::make()->canAccess(request()->user(), $branchId), 404);
+    }
+
     /** ?status=submitted (default) | approved */
     public function review(Request $request)
     {
         $status = $request->query('status') === 'approved' ? 'approved' : 'submitted';
 
         $rows = WorkConfirmation::where('status', $status)
+            ->when($this->allowedBranches() !== null, fn ($q) => $q->whereHas('shift', fn ($s) => $s->whereIn('branch_id', $this->allowedBranches())))
             ->with(['worker', 'shift.event'])
             ->orderByDesc($status === 'approved' ? 'reviewed_at' : 'created_at')
             ->limit(200)
@@ -311,6 +324,7 @@ class WorkConfirmationController extends Controller
             ->whereDoesntHave('shift', fn ($q) => $q->where('status', 'cancelled'))
             ->whereHas('shift', fn ($q) => $q->where('starts_at', '<=', now()))
             ->whereNotIn('id', WorkConfirmation::select('assignment_id'))
+            ->when($this->allowedBranches() !== null, fn ($q) => $q->whereHas('shift', fn ($s) => $s->whereIn('branch_id', $this->allowedBranches())))
             ->with(['worker', 'shift.event'])
             ->get()
             ->sortByDesc(fn ($a) => $a->shift->starts_at)
@@ -333,6 +347,8 @@ class WorkConfirmationController extends Controller
      */
     public function enter(Request $request, Assignment $assignment)
     {
+        $this->guardBranch($assignment->shift?->branch_id);
+
         if ($assignment->status !== 'confirmed') {
             return $this->error('Only a confirmed shift can get hours.', 422);
         }
@@ -387,6 +403,8 @@ class WorkConfirmationController extends Controller
      */
     public function correct(Request $request, WorkConfirmation $confirmation)
     {
+        $this->guardBranch($confirmation->shift?->branch_id);
+
         if (! $confirmation->isApproved()) {
             return $this->error('Only approved hours can be corrected here — approve them first.', 422);
         }
@@ -476,6 +494,8 @@ class WorkConfirmationController extends Controller
      */
     public function approve(Request $request, WorkConfirmation $confirmation)
     {
+        $this->guardBranch($confirmation->shift?->branch_id);
+
         if ($confirmation->isApproved()) {
             return $this->error('This one is already approved.', 422);
         }
