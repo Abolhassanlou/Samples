@@ -82,3 +82,13 @@ export async function downloadWorkCostsExcel(month, group) {
   link.remove()
   setTimeout(() => window.URL.revokeObjectURL(url), 60000)
 }
+
+// The company's accounting settings: { currency, export_columns, available_columns: [{ key, label, locked }] }
+export function fetchAccountingSettings() {
+  return client.get('accounting-settings').then((r) => r.data.data)
+}
+
+// Needs the permission settings.manage. payload: { currency: 'EUR', export_columns: ['date', 'worker', ...] }
+export function saveAccountingSettings(payload) {
+  return client.put('accounting-settings', payload).then((r) => r.data.data)
+}

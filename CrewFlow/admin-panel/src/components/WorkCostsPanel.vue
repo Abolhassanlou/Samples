@@ -4,6 +4,7 @@
 import { ref, reactive, computed, onMounted, watch } from 'vue'
 
 const vFocus = { mounted: (el) => el.focus() }
+import { formatMoney, currencySymbol, loadAccounting } from '@/utils/accounting'
 import { fetchWorkCosts, addWorkCost, setWorkPay, setWorkPayForMany, deleteWorkCost, downloadWorkCostsExcel } from '@/api/workConfirmations'
 
 const month = ref('') // YYYY-MM; empty = the server picks (this month, or the latest with data)
@@ -39,7 +40,10 @@ async function load() {
   }
 }
 
-onMounted(load)
+onMounted(() => {
+  loadAccounting()
+  load()
+})
 
 function go(delta) {
   const [y, m] = month.value.split('-').map(Number)
@@ -53,7 +57,8 @@ const monthLabel = (key) => {
   return new Date(y, m - 1, 1).toLocaleDateString(undefined, { month: 'long', year: 'numeric' })
 }
 
-const money = (n) => `€${Number(n || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+const money = (n) => formatMoney(n)
+const symbol = computed(() => currencySymbol())
 const dash = (n) => (Number(n) ? money(n) : '–')
 const hoursText = (h) => {
   const total = Math.round(h * 60)
@@ -275,9 +280,9 @@ async function exportExcel() {
               <strong>{{ set.role }}</strong>
               <span class="role-count">{{ set.ids.length }} {{ set.ids.length === 1 ? 'person' : 'people' }}<template v-if="set.missing"> · {{ set.missing }} without pay</template></span>
             </div>
-            <label class="pay-field">€ per hour<input v-model="roleForm(set.key).rate" type="number" min="0" step="0.01" class="add-amount" /></label>
-            <label class="pay-field">Fixed €<input v-model="roleForm(set.key).fixed" type="number" min="0" step="0.01" class="add-amount" /></label>
-            <label class="pay-field">Transport €<input v-model="roleForm(set.key).transport" type="number" min="0" step="0.01" class="add-amount" /></label>
+            <label class="pay-field">{{ symbol }} per hour<input v-model="roleForm(set.key).rate" type="number" min="0" step="0.01" class="add-amount" /></label>
+            <label class="pay-field">Fixed {{ symbol }}<input v-model="roleForm(set.key).fixed" type="number" min="0" step="0.01" class="add-amount" /></label>
+            <label class="pay-field">Transport {{ symbol }}<input v-model="roleForm(set.key).transport" type="number" min="0" step="0.01" class="add-amount" /></label>
             <button type="button" class="primary" :disabled="roleBusy === set.key || !roleFilled(set.key)" @click="applyRole(set)">
               {{ roleBusy === set.key ? 'Saving…' : `Apply to ${set.ids.length}` }}
             </button>
@@ -327,7 +332,7 @@ async function exportExcel() {
                   </td>
                   <td class="num">{{ hoursText(row.hours) }}</td>
                   <td class="num">
-                    <input v-if="isEditing(row, 'rate')" v-model="cellValue" v-focus type="number" min="0" step="0.01" class="cell-input" placeholder="€ / hour" @keydown.enter="$event.target.blur()" @keydown.esc="cell = null" @blur="saveCell(row)" />
+                    <input v-if="isEditing(row, 'rate')" v-model="cellValue" v-focus type="number" min="0" step="0.01" class="cell-input" :placeholder="`${symbol} / hour`" @keydown.enter="$event.target.blur()" @keydown.esc="cell = null" @blur="saveCell(row)" />
                     <button v-else type="button" class="cell-btn" :class="{ 'cell-btn--add': !(row.hourly_cost > 0) }" title="Click to set the hourly cost" @click="editCell(row, 'rate')">
                       {{ row.hourly_cost > 0 ? money(row.hourly_cost) : '+ hourly' }}
                       <span v-if="row.rate > 0" class="rate">{{ money(row.rate) }}/h</span>
@@ -335,13 +340,13 @@ async function exportExcel() {
                     </button>
                   </td>
                   <td class="num">
-                    <input v-if="isEditing(row, 'fixed')" v-model="cellValue" v-focus type="number" min="0" step="0.01" class="cell-input" placeholder="€ fixed" @keydown.enter="$event.target.blur()" @keydown.esc="cell = null" @blur="saveCell(row)" />
+                    <input v-if="isEditing(row, 'fixed')" v-model="cellValue" v-focus type="number" min="0" step="0.01" class="cell-input" :placeholder="`${symbol} fixed`" @keydown.enter="$event.target.blur()" @keydown.esc="cell = null" @blur="saveCell(row)" />
                     <button v-else type="button" class="cell-btn" :class="{ 'cell-btn--add': !(row.fixed_cost > 0) }" title="Click to set the fixed cost" @click="editCell(row, 'fixed')">
                       {{ row.fixed_cost > 0 ? money(row.fixed_cost) : '+ fixed' }}
                     </button>
                   </td>
                   <td class="num">
-                    <input v-if="isEditing(row, 'transport')" v-model="cellValue" v-focus type="number" min="0" step="0.01" class="cell-input" placeholder="€ transport" @keydown.enter="$event.target.blur()" @keydown.esc="cell = null" @blur="saveCell(row)" />
+                    <input v-if="isEditing(row, 'transport')" v-model="cellValue" v-focus type="number" min="0" step="0.01" class="cell-input" :placeholder="`${symbol} transport`" @keydown.enter="$event.target.blur()" @keydown.esc="cell = null" @blur="saveCell(row)" />
                     <button v-else type="button" class="cell-btn" :class="{ 'cell-btn--add': !(row.transport > 0) }" title="Click to set the transport" @click="editCell(row, 'transport')">
                       {{ row.transport > 0 ? money(row.transport) : '+ transport' }}
                     </button>
@@ -364,7 +369,7 @@ async function exportExcel() {
                   <td colspan="8">
                     <div class="add">
                       <input v-model="form.label" type="text" maxlength="80" placeholder="What for (e.g. Bonus)" class="add-label" />
-                      <input v-model="form.amount" type="number" min="0.01" step="0.01" placeholder="€" class="add-amount" />
+                      <input v-model="form.amount" type="number" min="0.01" step="0.01" :placeholder="symbol" class="add-amount" />
                       <button type="button" class="primary" :disabled="saving || !form.label.trim() || !(Number(form.amount) > 0)" @click="saveCost(row)">
                         {{ saving ? 'Saving…' : 'Add cost' }}
                       </button>
@@ -376,15 +381,15 @@ async function exportExcel() {
                   <td colspan="8">
                     <div class="add">
                       <label class="pay-field">
-                        Hourly cost (€ per hour)
+                        Hourly cost ({{ symbol }} per hour)
                         <input v-model="pay.rate" type="number" min="0" step="0.01" class="add-amount" />
                       </label>
                       <label class="pay-field">
-                        Fixed cost (€)
+                        Fixed cost ({{ symbol }})
                         <input v-model="pay.fixed" type="number" min="0" step="0.01" class="add-amount" />
                       </label>
                       <label class="pay-field">
-                        Transport (€)
+                        Transport ({{ symbol }})
                         <input v-model="pay.transport" type="number" min="0" step="0.01" class="add-amount" />
                       </label>
                       <button type="button" class="primary" :disabled="saving || !(Number(pay.rate || 0) >= 0) || !(Number(pay.fixed || 0) >= 0)" @click="savePay(row)">

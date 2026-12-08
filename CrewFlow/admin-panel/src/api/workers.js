@@ -259,3 +259,12 @@ export async function viewContractFile(userId, contractId) {
   const url = window.URL.createObjectURL(new Blob([response.data]))
   window.open(url, '_blank')
 }
+
+// The other branches a worker may also see shifts of (and show interest in), besides the home branch: { branch_ids }.
+export function fetchWorkerBranches(userId) {
+  return client.get(`users/${userId}/extra-branches`).then((r) => r.data.data.branch_ids)
+}
+
+export function saveWorkerBranches(userId, branchIds) {
+  return client.put(`users/${userId}/extra-branches`, { branch_ids: branchIds }).then((r) => r.data.data.branch_ids)
+}

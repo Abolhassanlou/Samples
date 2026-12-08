@@ -16,6 +16,8 @@ import {
   downloadContractFile,
   viewContractFile,
   fetchBranches,
+  fetchWorkerBranches,
+  saveWorkerBranches,
   fetchWorkerDocuments,
   reviewDocument,
   downloadDocument,
@@ -64,6 +66,7 @@ const worker = ref(null)
 const employment = ref(null)
 const contracts = ref([])
 const branches = ref([])
+const extraBranchIds = ref([]) // other branches this worker may also see shifts of
 const documents = ref([])
 const skillFields = ref([])
 const personalInfoFields = ref([])
@@ -127,6 +130,7 @@ async function loadAll() {
     employment.value = e
     contracts.value = c
     branches.value = b
+    extraBranchIds.value = await fetchWorkerBranches(userId).catch(() => [])
     documents.value = d
     skillFields.value = sf
     personalInfoFields.value = pf
@@ -159,6 +163,11 @@ async function saveEmployment() {
   savingEmployment.value = true
   try {
     employment.value = await updateEmployment(userId, employment.value)
+    // The home branch is theirs already; only the others are kept.
+    extraBranchIds.value = await saveWorkerBranches(
+      userId,
+      extraBranchIds.value.filter((id) => id !== employment.value.home_branch_id)
+    )
   } finally {
     savingEmployment.value = false
   }
@@ -667,6 +676,15 @@ const availabilityWorker = computed(() => ({
           <input type="checkbox" v-model="employment.works_night_shifts" />
           Willing to work night shifts
         </label>
+
+        <div v-if="branches.filter((b) => b.id !== employment.home_branch_id).length" class="extra-branches">
+          <span class="field-label">Also sees the shifts of these branches</span>
+          <p class="extra-hint">Besides the home branch. In the app the worker sees those shifts, can show interest, and sees that branch's phone and address.</p>
+          <label v-for="b in branches.filter((x) => x.id !== employment.home_branch_id)" :key="b.id" class="night-checkbox">
+            <input type="checkbox" :value="b.id" v-model="extraBranchIds" />
+            {{ b.name }}
+          </label>
+        </div>
 
         <button class="save-button" :disabled="savingEmployment" @click="saveEmployment">
           {{ savingEmployment ? 'Saving…' : 'Save employment relationship' }}
@@ -1201,6 +1219,16 @@ const availabilityWorker = computed(() => ({
 
 .notes-field {
   margin-top: 0.9rem;
+}
+
+.extra-branches {
+  margin-top: 1.1rem;
+}
+
+.extra-hint {
+  margin: 0.15rem 0 0;
+  font-size: 0.78rem;
+  color: var(--color-slate);
 }
 
 .night-checkbox,

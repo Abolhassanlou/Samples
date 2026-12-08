@@ -2,6 +2,8 @@
 import { ref, onMounted, computed } from 'vue'
 import { useAuthStore } from '@/stores/auth'
 import AppShell from '@/components/layout/AppShell.vue'
+import CompanyProfileCard from '@/components/CompanyProfileCard.vue'
+import BranchesCard from '@/components/BranchesCard.vue'
 import { fetchExpiringDocuments } from '@/api/workers'
 
 const auth = useAuthStore()
@@ -76,6 +78,9 @@ function detail(doc) {
     </p>
 
     <RouterLink to="/events" class="event-list-button">Event list</RouterLink>
+
+    <CompanyProfileCard />
+    <BranchesCard v-if="auth.can('branches.manage')" />
 
     <section v-if="hasAccess" class="panel">
       <h2 class="panel-title">Documents that need attention</h2>

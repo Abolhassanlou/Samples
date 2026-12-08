@@ -36,3 +36,13 @@ export function removeRole(userId, roleName) {
     .delete(`users/${userId}/roles/${encodeURIComponent(roleName)}`)
     .then((r) => r.data.data)
 }
+
+// The branches a user is restricted to: { "<user id>": [branch ids] }. No entry = every branch.
+export function fetchBranchRestrictions() {
+  return client.get('branch-restrictions').then((r) => r.data.data)
+}
+
+// Replaces the list. An empty list = no restriction (every branch).
+export function saveBranchRestrictions(userId, branchIds) {
+  return client.put(`users/${userId}/branch-restrictions`, { branch_ids: branchIds }).then((r) => r.data.data.branch_ids)
+}

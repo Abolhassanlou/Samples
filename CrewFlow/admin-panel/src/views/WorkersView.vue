@@ -189,7 +189,10 @@ function issuesText(worker) {
                 Not assignable
               </span>
             </span>
-            <span class="cell-branch">{{ worker.home_branch_name || '—' }}</span>
+            <span class="cell-branch">
+              {{ worker.home_branch_name || '—' }}
+              <span v-if="worker.extra_branch_names?.length" class="branch-extra">+ {{ worker.extra_branch_names.join(', ') }}</span>
+            </span>
             <span class="cell-status">
               <span
                 class="pill"
@@ -460,5 +463,11 @@ function issuesText(worker) {
   color: var(--color-slate);
   font-style: italic;
   padding: 1.5rem 0;
+}
+
+.branch-extra {
+  display: block;
+  font-size: 0.78rem;
+  color: var(--color-slate);
 }
 </style>
